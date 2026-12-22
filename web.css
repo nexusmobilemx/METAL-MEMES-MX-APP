@@ -1,0 +1,5 @@
+/* MMMX News web: ajustes para iPhone (barra de estado y zona del gesto) y botón para compartir el Reel. */
+body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.web-tap { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.82); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.web-tap-go { font-family: "Oswald"; font-size: 22px; background: #E3261F; color: #fff; border: 0; border-radius: 999px; padding: 18px 34px; }
+.web-tap-x { background: none; border: 1px solid #555; color: #bbb; border-radius: 999px; padding: 10px 22px; font-size: 15px; }

@@ -1,0 +1,1079 @@
+/* Metal News: lógica de la app (lista, editor, buscador de imágenes, ajustes). */
+(function () {
+  'use strict';
+  var $ = function (s) { return document.querySelector(s); };
+  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var A = window.Android || null; // puente nativo (en la app de Android)
+
+  /* ---------- Ajustes ---------- */
+  var DEFAULTS = {
+    supaUrl: 'https://igcwckojutmsamilsxsg.supabase.co',
+    supaKey: 'sb_publishable_zculqofLqipRFoVu_T2URQ_KDGp7k-O',
+    table: 'metal_noticias',
+    feeds: [
+      ['Blabbermouth', 'https://blabbermouth.net/feed'],
+      ['Loudwire', 'https://loudwire.com/feed/'],
+      ['Metal Injection', 'https://metalinjection.net/feed'],
+      ['Louder / Metal Hammer', 'https://www.loudersound.com/feeds.xml'],
+      ['ThePRP', 'https://www.theprp.com/feed/'],
+      ['Metal Storm', 'https://metalstorm.net/rss/news.xml'],
+      ['MetalSucks', 'https://www.metalsucks.net/feed/'],
+      ['Decibel', 'https://www.decibelmagazine.com/feed/'],
+      ['Rolling Stone en Español', 'https://es.rollingstone.com/etiqueta/metal/feed/'],
+      ['MariskalRock', 'https://www.mariskalrock.com/feed/'],
+      ['WARP.la', 'https://warp.la/feed/']
+    ],
+    feedsV: 23,
+    pubTable: 'metal_publicaciones',
+    sigMorfosis: 'Fuente: {fuente}\n\n#metalmorfosismx',
+    sigMemes: 'Fuente: {fuente}\n\nSigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx',
+    morfosisCta: 'Sigue leyendo',
+    memesBar1: 'Sigue nuestro canal de YouTube:',
+    memesBar2: 'Metal Memes MX',
+    logoMorfosis: null,
+    logoMemes: null
+  };
+  function loadCfg() {
+    var c = {};
+    try { c = JSON.parse(localStorage.getItem('mn_cfg') || '{}'); } catch (e) {}
+    var out = {};
+    Object.keys(DEFAULTS).forEach(function (k) { out[k] = c[k] !== undefined ? c[k] : DEFAULTS[k]; });
+    // v2.1: firmas de fábrica anteriores pasan a la nueva (solo el hashtag de la página).
+    var OLD = ['Fuente: {fuente}\n\n#metal #rock #metalmorfosis #noticiasmetal #metalheads',
+      'Fuente: {fuente}\n\nSigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx #metal #rock #noticiasmetal'];
+    if (out.sigMorfosis === OLD[0]) out.sigMorfosis = DEFAULTS.sigMorfosis;
+    if (out.sigMemes === OLD[1]) out.sigMemes = DEFAULTS.sigMemes;
+    // v2.3: se suman las fuentes nuevas (también en español) a la lista guardada, una sola vez.
+    if ((c.feedsV || 0) < 23 && Array.isArray(out.feeds)) {
+      var have = {}; out.feeds.forEach(function (f) { have[f[1]] = 1; });
+      DEFAULTS.feeds.forEach(function (f) { if (!have[f[1]]) out.feeds.push(f); });
+      out.feedsV = 23;
+    }
+    return out;
+  }
+  var cfg = loadCfg();
+  function saveCfg() { try { localStorage.setItem('mn_cfg', JSON.stringify(cfg)); } catch (e) { toast('No se pudo guardar: ' + e.message); } }
+  var used = {};
+  try { used = JSON.parse(localStorage.getItem('mn_used') || '{}'); } catch (e) {}
+  function saveUsed() { try { localStorage.setItem('mn_used', JSON.stringify(used)); } catch (e) {} }
+  function markUsed(key) { if (!key) return; used[key] = Date.now(); saveUsed(); }
+  function unmarkUsed(key) { if (!key) return; delete used[key]; saveUsed(); }
+
+  /* ---------- Usuarios (se elige una vez por teléfono) ---------- */
+  var USERS = [['CÉSAR', 'CB'], ['LUIS', 'L'], ['EDGAR', 'E'], ['ANGEL', 'AN'], ['ARTURO', 'AR'], ['DIEGO', 'D']];
+  var PAGE_NAME = { morfosis: 'Metal Morfosis', memes: 'Metal Memes MX' };
+  var user = null;
+  try { user = JSON.parse(localStorage.getItem('mn_user') || 'null'); } catch (e) {}
+  function saveUser(u) { user = u; try { localStorage.setItem('mn_user', JSON.stringify(u)); } catch (e) {} }
+
+  /* ---------- Marcas compartidas: quién publicó, en qué página y formato ---------- */
+  var pubs = {}; // url -> [{usuario, inicial, pagina, formato, creado}]
+  function isPub(url) { return !!(url && ((pubs[url] && pubs[url].length) || used[url])); }
+  function fmtHour(iso) {
+    var d = new Date(iso); if (isNaN(d)) return '';
+    var t = d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' }), n = new Date();
+    return d.toDateString() === n.toDateString() ? t : d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }) + ' ' + t;
+  }
+  function pubLines(url) {
+    return (pubs[url] || []).map(function (r) {
+      return 'Publicada por ' + r.usuario + ' (' + r.inicial + ') en ' + (PAGE_NAME[r.pagina] || r.pagina) + ' · ' + (r.formato === 'reel' ? 'Reel' : 'Post') + (r.creado ? ' · ' + fmtHour(r.creado) : '');
+    });
+  }
+  function supaHeaders() { return { apikey: cfg.supaKey, Accept: 'application/json' }; }
+  function pubUrl() { return cfg.supaUrl.replace(/\/$/, '') + '/rest/v1/' + encodeURIComponent(cfg.pubTable || 'metal_publicaciones'); }
+  function loadPubs() {
+    return nget(pubUrl() + '?select=url,usuario,inicial,pagina,formato,creado&order=creado.desc&limit=1000', 'text', supaHeaders()).then(function (r) {
+      var rows = JSON.parse(r.data); if (!Array.isArray(rows)) return;
+      var m = {}; rows.forEach(function (x) { (m[x.url] = m[x.url] || []).push(x); }); pubs = m;
+    }).catch(function () {});
+  }
+  function markPublished(url, page, format) {
+    if (!url || !user) return Promise.resolve();
+    var row = { url: url, usuario: user.name, inicial: user.ini, pagina: page, formato: format };
+    markUsed(url);
+    (pubs[url] = pubs[url] || []).unshift(Object.assign({ creado: new Date().toISOString() }, row));
+    return nsend('POST', pubUrl(), Object.assign({ Prefer: 'return=minimal' }, supaHeaders()), JSON.stringify(row))
+      .catch(function (e) { toast('La marca quedó solo en este teléfono: ' + e.message, 4000); });
+  }
+  function unmarkPublished(url) {
+    if (!url) return Promise.resolve();
+    unmarkUsed(url); delete pubs[url];
+    return nsend('DELETE', pubUrl() + '?url=eq.' + encodeURIComponent(url), supaHeaders(), '')
+      .catch(function (e) { toast('No pude quitar la marca para todos: ' + e.message, 4000); });
+  }
+
+  /* ---------- Puente nativo ---------- */
+  var cbs = {}, cbSeq = 1;
+  window.__nativeCb = function (id, ok, payload, meta) {
+    var cb = cbs[id]; delete cbs[id];
+    if (cb) ok ? cb.res({ data: payload, meta: meta }) : cb.rej(new Error(payload || 'Error de red'));
+  };
+  // POST / DELETE con JSON (marcas compartidas).
+  function nsend(method, url, headers, body) {
+    if (A && A.httpSend) return new Promise(function (res, rej) {
+      var id = cbSeq++; cbs[id] = { res: res, rej: rej };
+      A.httpSend(id, method, url, JSON.stringify(headers || {}), body || '');
+    });
+    return fetch(url, { method: method, headers: Object.assign({ 'Content-Type': 'application/json' }, headers || {}), body: body || undefined })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+  }
+  // mode: 'text' o 'image' (la imagen vuelve como data URL JPEG, ya reducida)
+  function nget(url, mode, headers) {
+    if (A) return new Promise(function (res, rej) {
+      var id = cbSeq++; cbs[id] = { res: res, rej: rej };
+      A.httpGet(id, url, JSON.stringify(headers || {}), mode || 'text');
+    });
+    // Modo navegador (pruebas en computadora): fetch normal.
+    return fetch(url, { headers: headers || {} }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (mode === 'image') return r.blob().then(function (b) {
+        return new Promise(function (res) { var fr = new FileReader(); fr.onload = function () { res({ data: fr.result }); }; fr.readAsDataURL(b); });
+      });
+      return r.text().then(function (t) { return { data: t }; });
+    });
+  }
+  function toast(msg, ms) {
+    var t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, ms || 2600);
+  }
+
+  /* ---------- Navegación ---------- */
+  var stack = ['v-list'];
+  function show(id) {
+    if (id !== 'v-edit' && typeof stopLoop === 'function') stopLoop();
+    $$('.view').forEach(function (v) { v.classList.toggle('active', v.id === id); });
+    if (stack[stack.length - 1] !== id) stack.push(id);
+  }
+  function back() {
+    var sh = document.getElementById('sheet');
+    if (sh && !sh.classList.contains('hidden')) { sh.classList.add('hidden'); return true; }
+    if (stack.length <= 1) return false;
+    if (exporting) return true; // no salir mientras se crea el video
+    if (stack[stack.length - 1] === 'v-user' && !user) return true; // primero hay que elegir usuario
+    if (stack[stack.length - 1] === 'v-edit' && typeof askPublished === 'function' && askPublished()) return true;
+    var from = stack.pop(), id = stack[stack.length - 1];
+    if (from === 'v-edit') stopLoop();
+    $$('.view').forEach(function (v) { v.classList.toggle('active', v.id === id); });
+    if (id === 'v-list') renderList();
+    if (id === 'v-edit') startLoop();
+    return true;
+  }
+  window.mnBack = function () { return back(); }; // lo llama el botón Atrás de Android
+
+  /* ---------- Lista ---------- */
+  var tab = 'dia', dayItems = [], liveItems = [], loading = false, showOld = false;
+  function fmtDate(d) {
+    if (!d) return '';
+    var dt = new Date(d); if (isNaN(dt)) return '';
+    var diff = (Date.now() - dt.getTime()) / 3600000;
+    if (diff < 1) return 'hace minutos';
+    if (diff < 24) return 'hace ' + Math.round(diff) + ' h';
+    return dt.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  // Del día: solo hoy y ayer (por fecha de alta); las anteriores, con el botón del final.
+  function isRecent(it) {
+    var d = new Date(it.added || it.date); if (isNaN(d)) return true;
+    var y = new Date(); y.setHours(0, 0, 0, 0); y.setDate(y.getDate() - 1);
+    return d >= y;
+  }
+  function renderList() {
+    var all = tab === 'dia' ? dayItems : liveItems, el = $('#list');
+    var old = tab === 'dia' ? all.filter(function (it) { return !isRecent(it); }) : [];
+    var items = tab === 'dia' && !showOld ? all.filter(isRecent) : all;
+    var blank = '<div class="card blank" data-blank="1"><div class="noimg plus">+</div><div class="tx"><div class="nm">Nota en blanco</div>' +
+      '<div class="hd">Crea una publicación desde cero con tu propio nombre, título, caption y foto.</div></div></div>';
+    var more = old.length ? '<button class="more" id="b-old">' + (showOld ? 'Ocultar anteriores' : 'Ver anteriores (' + old.length + ')') + '</button>' : '';
+    el.innerHTML = blank + items.map(function (it, i) {
+      var key = it.url, isUsed = isPub(key), lines = pubLines(key);
+      return '<div class="card' + (isUsed ? ' used' : '') + '" data-i="' + i + '">' +
+        (it.img ? '<img loading="lazy" src="' + esc(it.img) + '" onerror="this.outerHTML=\'<div class=noimg></div>\'">' : '<div class="noimg"></div>') +
+        '<div class="tx"><div class="nm">' + esc(it.name || it.source) + '</div><div class="hd">' + esc(it.headline) + '</div>' +
+        '<div class="mt">' + esc(it.source) + ' · ' + esc(fmtDate(it.date)) + '</div>' +
+        lines.map(function (l) { return '<div class="pub">' + esc(l) + '</div>'; }).join('') + '</div>' +
+        (isUsed ? '<span class="badge">Publicada</span>' : (tab === 'vivo' ? '<span class="badge en">Inglés</span>' : '')) + '</div>';
+    }).join('') + more;
+    if (tab === 'dia' && !items.length && old.length && !showOld) el.insertAdjacentHTML('beforeend', '<p class="empty">Todavía no hay noticias de hoy ni de ayer.</p>');
+    $$('#list .card').forEach(function (c) {
+      var it = c.dataset.blank ? null : items[+c.dataset.i], timer = null, long = false;
+      c.onclick = function () { if (long) { long = false; return; } openEditor(it || blankItem()); };
+      if (!it) return;
+      // Mantener presionada: marcar o desmarcar como publicada.
+      c.addEventListener('pointerdown', function () { long = false; timer = setTimeout(function () { long = true; usedSheet(it); }, 550); });
+      ['pointerup', 'pointerleave', 'pointercancel', 'pointermove'].forEach(function (ev) {
+        c.addEventListener(ev, function (e) { if (ev === 'pointermove' && e.movementX * e.movementX + e.movementY * e.movementY < 16) return; clearTimeout(timer); });
+      });
+      c.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+    var bo = $('#b-old'); if (bo) bo.onclick = function () { showOld = !showOld; renderList(); };
+  }
+  function blankItem() { return { blank: true, url: null, name: '', headline: '', caption: '', source: '', translated: true }; }
+  // Hoja de opciones abajo: título y botones [{label, primary, fn}]; siempre trae Cancelar salvo noCancel.
+  function showSheet(title, actions, noCancel) {
+    var sh = $('#sheet'), box = $('#sheet-acts');
+    $('#sheet-title').textContent = title;
+    box.innerHTML = '';
+    actions.forEach(function (a) {
+      var b = document.createElement('button'); b.className = 'sheet-btn' + (a.primary ? ' primary' : ''); b.textContent = a.label;
+      b.onclick = function () { sh.classList.add('hidden'); a.fn && a.fn(); }; box.appendChild(b);
+    });
+    $('#sheet-cancel').classList.toggle('hidden', !!noCancel);
+    $('#sheet-cancel').onclick = function () { sh.classList.add('hidden'); };
+    sh.classList.remove('hidden');
+  }
+  function usedSheet(it) {
+    var name = it.name || it.source || 'Noticia';
+    if (isPub(it.url)) {
+      showSheet(name + ' · Publicada', [{ label: 'Marcar como no publicada', primary: true, fn: function () {
+        unmarkPublished(it.url).then(function () { renderList(); }); renderList(); toast('Lista para publicarse otra vez'); } }]);
+    } else {
+      if (!user) { toast('Primero elige tu usuario'); return; }
+      showSheet(name, ['morfosis', 'memes'].map(function (p) {
+        return { label: 'Marcar como publicada en ' + PAGE_NAME[p], fn: function () { markPublished(it.url, p, 'post').then(function () { renderList(); }); renderList(); toast('Marcada como publicada'); } };
+      }));
+    }
+  }
+  function setMsg(t, err) { var m = $('#list-msg'); m.textContent = t || ''; m.classList.toggle('err', !!err); }
+
+  function loadDay() {
+    setMsg('Cargando noticias del día…');
+    var u = cfg.supaUrl.replace(/\/$/, '') + '/rest/v1/' + encodeURIComponent(cfg.table) +
+      '?select=*&order=fecha_publicacion.desc.nullslast,creado.desc&limit=80';
+    return nget(u, 'text', { apikey: cfg.supaKey, Accept: 'application/json' }).then(function (r) {
+      var rows = JSON.parse(r.data);
+      if (!Array.isArray(rows)) throw new Error(rows && rows.message ? rows.message : 'Respuesta inesperada');
+      dayItems = rows.map(function (x) {
+        return { id: x.id, url: x.url, img: x.imagen_url, name: x.artista, headline: x.titular, caption: x.caption,
+          source: x.fuente, date: x.fecha_publicacion || x.creado, added: x.creado, translated: true };
+      });
+      setMsg(dayItems.length ? '' : 'Todavía no hay noticias del día. Pídeselas a Claude o revisa la pestaña En vivo.');
+      if (tab === 'dia') renderList();
+    }).catch(function (e) { setMsg('No pude leer las noticias del día: ' + e.message, true); });
+  }
+
+  /* RSS "En vivo" */
+  function firstAttr(node, sel, attr) {
+    var all = node.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) if (all[i].nodeName.toLowerCase() === sel && all[i].getAttribute(attr)) return all[i].getAttribute(attr);
+    return null;
+  }
+  function textOf(node, name) {
+    var all = node.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) if (all[i].nodeName.toLowerCase() === name) return all[i].textContent;
+    return '';
+  }
+  function absUrl(u, base) { try { return new URL(u, base).href; } catch (e) { return u; } }
+  function guessName(title) {
+    // Blabbermouth y otros escriben la banda en MAYÚSCULAS al inicio.
+    var m = title.match(/^((?:[A-ZÁÉÍÓÚÜÑØÖÄ0-9][A-ZÁÉÍÓÚÜÑØÖÄ0-9'’.&!\-]*\s?){1,5})(?=[\s:’']|$)/);
+    if (m && m[1].trim().length > 2 && m[1].trim() === m[1].trim().toUpperCase()) return m[1].trim().replace(/['’]S$/, '');
+    var p = title.split(/\s[-–—:]\s|:\s/); // "Banda - Algo"
+    if (p.length > 1 && p[0].length < 34) return p[0].trim();
+    return '';
+  }
+  function parseFeed(xml, srcName, feedUrl) {
+    var doc = new DOMParser().parseFromString(xml, 'text/xml');
+    var items = Array.prototype.slice.call(doc.getElementsByTagName('item'));
+    if (!items.length) items = Array.prototype.slice.call(doc.getElementsByTagName('entry'));
+    return items.slice(0, 25).map(function (it) {
+      var title = (textOf(it, 'title') || '').replace(/\s+/g, ' ').trim();
+      var link = textOf(it, 'link').trim() || firstAttr(it, 'link', 'href') || '';
+      var date = textOf(it, 'pubdate') || textOf(it, 'updated') || textOf(it, 'published') || textOf(it, 'dc:date');
+      var img = firstAttr(it, 'media:content', 'url') || firstAttr(it, 'media:thumbnail', 'url') ||
+        firstAttr(it, 'enclosure', 'url') || textOf(it, 'mi:image_url') || null;
+      if (!img) {
+        var html = textOf(it, 'content:encoded') + ' ' + textOf(it, 'description');
+        var m = html.match(/data-image-url=["']([^"']+)/i) || html.match(/<img[^>]+src=["']([^"']+)/i);
+        if (m) img = m[1];
+      }
+      if (img) img = absUrl(img.replace(/&amp;/g, '&'), feedUrl);
+      return { url: link, img: img, name: guessName(title), headline: title, caption: '', source: srcName, date: date, translated: false, orig: title };
+    }).filter(function (x) { return x.url && x.headline; });
+  }
+  function loadLive() {
+    setMsg('Leyendo los sitios de noticias…');
+    var feeds = cfg.feeds || [];
+    var fails = [];
+    return Promise.all(feeds.map(function (f) {
+      return nget(f[1], 'text', { Accept: 'application/rss+xml, application/xml, text/xml' })
+        .then(function (r) { return parseFeed(r.data, f[0], f[1]); })
+        .catch(function () { fails.push(f[0]); return []; });
+    })).then(function (lists) {
+      var all = [].concat.apply([], lists), seen = {};
+      all = all.filter(function (x) { if (seen[x.url]) return false; seen[x.url] = 1; return true; });
+      all.sort(function (a, b) { return (new Date(b.date).getTime() || 0) - (new Date(a.date).getTime() || 0); });
+      liveItems = all.slice(0, 120);
+      setMsg(fails.length ? 'No respondieron: ' + fails.join(', ') : '');
+      if (tab === 'vivo') renderList();
+    });
+  }
+  function refresh() {
+    if (loading) return; loading = true;
+    var p = Promise.all([tab === 'dia' ? loadDay() : loadLive(), loadPubs()]);
+    p.then(function () { loading = false; renderList(); }, function () { loading = false; });
+  }
+  $$('.tab').forEach(function (b) {
+    b.onclick = function () {
+      tab = b.dataset.tab;
+      $$('.tab').forEach(function (x) { x.classList.toggle('active', x === b); });
+      setMsg(''); renderList();
+      if ((tab === 'dia' && !dayItems.length) || (tab === 'vivo' && !liveItems.length)) refresh();
+    };
+  });
+  $('#btn-refresh').onclick = refresh;
+
+  /* ---------- Editor ---------- */
+  var cv = $('#cv'), ctx = cv.getContext('2d');
+  var st = null, assets = { photo: null, photo2: null, logoMorfosis: null, logoMemes: null }, titleRect = null, current = null;
+  var media = [];          // fondos: [{kind:'img', img}] o [{kind:'video', el, url}]
+  var ver = 0;             // sube con cada cambio del usuario (para no repetir la exportación)
+  var lastExport = null;   // { ver, name }
+  var exporting = false, loopOn = false, loopT0 = 0;
+
+  function loadImg(src) {
+    return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { rej(new Error('Imagen no válida')); }; im.src = src; });
+  }
+  function loadLogos() {
+    assets.logoMorfosis = null; assets.logoMemes = null;
+    var ps = [], L = window.MN_LOGOS || {};
+    var lm = cfg.logoMorfosis || L.morfosis, lx = cfg.logoMemes || L.memes; // logo propio de Ajustes o el de fábrica
+    if (lm) ps.push(loadImg(lm).then(function (i) { assets.logoMorfosis = i; }).catch(function () {}));
+    if (lx) ps.push(loadImg(lx).then(function (i) { assets.logoMemes = i; }).catch(function () {}));
+    return Promise.all(ps);
+  }
+  function isReel() { return st && st.format === 'reel'; }
+  function isCollage() { return st && st.format === 'collage'; }
+  function posNow() { var k = MNRender.posKey(st); if (!st.pos[k]) st.pos[k] = MNRender.newPos(); return st.pos[k]; }
+  function changed() { ver++; draw(); }
+
+  /* Fondo según el tiempo del Reel: fotos con fundido y zoom lento, o el video. */
+  function reelDur() { return (st && st.reelSecs) || 30; }
+  function bgAt(t, a) {
+    assets.photo2 = null; a.mix = 0; a.zoom1 = 1; a.zoom2 = 1;
+    if (!media.length) { assets.photo = null; return; }
+    if (media[0].kind === 'video') { assets.photo = media[0].el; return; }
+    var dur = reelDur(), n = media.length;
+    // Una foto: acercamiento suave que se repite cada LOOP s (permite repetir el ciclo al crear el video).
+    if (n === 1) { assets.photo = media[0].img; a.zoom1 = 1.025 + 0.025 * Math.sin(t * Math.PI * 2 / MNRender.LOOP); return; }
+    var seg = dur / n, i = Math.min(n - 1, Math.floor(t / seg)), local = t - i * seg, fade = 0.6;
+    assets.photo = media[i].img; a.zoom1 = 1 + 0.07 * (local / seg);
+    if (i < n - 1 && local > seg - fade) {
+      assets.photo2 = media[i + 1].img; a.mix = (local - (seg - fade)) / fade; a.zoom2 = 1 + 0.07 * ((local - seg) / seg);
+    }
+  }
+  function staticBg() { // para el post (imagen fija)
+    assets.photo2 = null;
+    var m = media[0];
+    assets.photo = m ? (m.kind === 'video' ? m.el : m.img) : null;
+    assets.collage = media.filter(function (x) { return x.kind === 'img'; }).map(function (x) { return x.img; });
+  }
+
+  // Borde blanco de la foto mientras la mueves o le haces zoom (solo en la vista previa).
+  function photoEdge() {
+    var slot = gesture && (gesture.mode === 'slot' || gesture.mode === 'pinchSlot');
+    var r = slot ? titleRect && titleRect.photos && titleRect.photos[gesture.i] : titleRect && titleRect.photo;
+    if (!r || !gesture || (!slot && gesture.mode !== 'photo' && gesture.mode !== 'pinch')) return;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.lineWidth = 6; ctx.strokeStyle = slot ? '#8DFF1F' : '#fff'; ctx.setLineDash([]);
+    ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 8;
+    ctx.strokeRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6);
+    ctx.restore();
+  }
+  /* Línea del degradado (solo en la vista previa, no sale al exportar).
+     Arriba/abajo marca hasta dónde llega; el círculo se desliza a los lados para la intensidad (10% a 100%). */
+  var GX0 = 90, GX1 = 990, GR = 62;
+  function gradHandleX(gi) { return GX0 + (GX1 - GX0) * (Math.max(0.1, Math.min(1, gi)) - 0.1) / 0.9; }
+  function gradLine() {
+    var g = titleRect && titleRect.grad; if (!g || isCollage()) return;
+    var y = g.y, hx = gradHandleX(g.gi);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 6;
+    ctx.lineWidth = 7; ctx.strokeStyle = '#8DFF1F'; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(hx, y); ctx.stroke();
+    ctx.setLineDash([26, 18]); ctx.strokeStyle = 'rgba(141,255,31,.6)';
+    ctx.beginPath(); ctx.moveTo(hx, y); ctx.lineTo(MNRender.W, y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#8DFF1F'; ctx.beginPath(); ctx.arc(hx, y, GR, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#000'; ctx.font = '40px "Oswald"'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(Math.round(g.gi * 100) + '%', hx, y + 2);
+    ctx.fillStyle = '#8DFF1F';
+    function tri(a, b, c, d, e, f) { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.lineTo(e, f); ctx.fill(); }
+    tri(hx, y - GR - 34, hx - 16, y - GR - 10, hx + 16, y - GR - 10); tri(hx, y + GR + 34, hx - 16, y + GR + 10, hx + 16, y + GR + 10);
+    tri(hx - GR - 34, y, hx - GR - 10, y - 16, hx - GR - 10, y + 16); tri(hx + GR + 34, y, hx + GR + 10, y - 16, hx + GR + 10, y + 16);
+    ctx.restore();
+  }
+  var drawQueued = false;
+  function draw() {
+    if (!st || loopOn || exporting) return; // en Reel el ciclo de animación ya dibuja
+    if (drawQueued) return; drawQueued = true;
+    requestAnimationFrame(function () { drawQueued = false; if (st && !loopOn && !exporting) { staticBg(); titleRect = MNRender.render(ctx, st, assets, cfg); photoEdge(); gradLine(); } });
+  }
+  function frame() {
+    if (!loopOn) return;
+    var dur = reelDur(), t = Math.max(0, ((performance.now() - loopT0) / 1000) % dur);
+    var a = MNRender.anim(t, st.headline); a.fx = st.fx;
+    bgAt(t, a);
+    titleRect = MNRender.render(ctx, st, assets, cfg, a); photoEdge(); gradLine();
+    requestAnimationFrame(frame);
+  }
+  function startLoop() {
+    if (loopOn || !isReel() || exporting || !$('#v-edit').classList.contains('active')) return;
+    loopOn = true; loopT0 = performance.now();
+    var v = media[0] && media[0].kind === 'video' ? media[0].el : null;
+    if (v) { v.currentTime = 0; v.play().catch(function () {}); }
+    requestAnimationFrame(frame);
+  }
+  function stopLoop() {
+    loopOn = false;
+    var v = media[0] && media[0].kind === 'video' ? media[0].el : null;
+    if (v) v.pause();
+  }
+
+  // Firma: la fuente y, en su propia línea después de un renglón vacío, la inicial de quien publica.
+  function buildSig(sig) {
+    var src = current && current.source ? current.source : '', ini = user ? user.ini : '';
+    var lines = sig.split('\n'), idx = -1;
+    for (var i = 0; i < lines.length; i++) if (lines[i].indexOf('{fuente}') >= 0) { idx = i; break; }
+    if (idx >= 0) {
+      if (src) { lines[idx] = lines[idx].replace(/\{fuente\}/g, src); if (ini) lines.splice(idx + 1, 0, '', ini); }
+      else if (ini) lines[idx] = ini;
+      else lines.splice(idx, 1);
+    } else if (ini) lines.unshift(ini, '');
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function finalCaption() {
+    var sig = buildSig((st.page === 'memes' ? cfg.sigMemes : cfg.sigMorfosis) || '');
+    var base = $('#f-cap').value.trim();
+    return sig ? base + (base ? '\n\n' : '') + sig : base;
+  }
+  function updateSig() {
+    var sig = (st.page === 'memes' ? cfg.sigMemes : cfg.sigMorfosis) || '';
+    $('#sig-prev').textContent = buildSig(sig) || '(sin firma)';
+  }
+  function setPage(p) {
+    if (isCollage() && p !== 'memes') { toast('El collage es de Metal Memes MX'); p = 'memes'; }
+    st.page = p;
+    $$('#seg-page button').forEach(function (b) { b.classList.toggle('on', b.dataset.page === p); });
+    updateSig(); changed();
+  }
+  $$('#seg-page button').forEach(function (b) { b.onclick = function () { setPage(b.dataset.page); }; });
+
+  function setFormat(f) {
+    st.format = f;
+    $$('#seg-format button').forEach(function (b) { b.classList.toggle('on', b.dataset.format === f); });
+    var col = f === 'collage';
+    cv.height = f === 'reel' ? MNRender.H_REEL : MNRender.H;
+    $('.canvas-wrap').classList.toggle('reel', f === 'reel');
+    $('#reel-media').classList.toggle('hidden', f !== 'reel' && !col);
+    $('#reel-opts').classList.toggle('hidden', col); $('#col-box').classList.toggle('hidden', !col);
+    $('#reel-dur').classList.toggle('hidden', col);
+    $('#rm-title').textContent = col ? 'Fotos del collage (2 o 3)' : 'Fondo del Reel';
+    $('#seg-page').classList.toggle('lock', col);
+    $('#lbl-name').classList.toggle('hidden', col); $('#f-name').classList.toggle('hidden', col);
+    $('#lbl-head').textContent = col ? 'Título del collage' : 'Titular';
+    if (col && st.page !== 'memes') setPage('memes');
+    markCollage();
+    $('#b-photo-gallery').textContent = f === 'reel' || col ? 'Fotos de galería' : 'Mi galería';
+    $('#b-video-gallery').classList.toggle('hidden', f !== 'reel');
+    $('#b-save').textContent = f === 'reel' ? 'Guardar video' : 'Guardar';
+    $('#b-share').textContent = f === 'reel' ? 'Compartir Reel' : 'Compartir a Instagram';
+    $('#hint').textContent = col
+      ? 'Arrastra cada foto dentro de su recuadro; con dos dedos le haces zoom. El título y el logo se mueven y cambian de tamaño.'
+      : (f === 'reel' ? 'La vista previa se repite como quedará el Reel. Arrastra el título, el logo o la foto; con dos dedos cambias tamaño o zoom.'
+        : 'Arrastra el título, el logo o la foto. Con dos dedos cambias su tamaño o el zoom de la foto.') +
+        ' La línea verde marca hasta dónde llega el degradado: súbela o bájala, y desliza el círculo a los lados para la intensidad. Toca dos veces el círculo para regresarlo como estaba.';
+    renderMediaStrip(); showQuality();
+    ver++;
+    stopLoop();
+    if (f === 'reel') startLoop(); else draw();
+  }
+  $$('#seg-format button').forEach(function (b) { b.onclick = function () { setFormat(b.dataset.format); }; });
+
+  /* Collage: diseño de 3 fotos o 2 (arriba y abajo, o lado a lado). */
+  function buildCollage() {
+    var C = MNRender.COLLAGES;
+    $('#col-row').innerHTML = Object.keys(C).map(function (k) { return '<button class="chip sm" data-col="' + k + '">' + C[k] + '</button>'; }).join('') +
+      '<button class="chip sm frame" id="col-frame">Marco</button>';
+    $('#col-frame').onclick = function () { st.frame = st.frame === false; markCollage(); changed(); }; // prende o apaga el marco blanco
+    $$('#col-row .chip[data-col]').forEach(function (b) { b.onclick = function () { if (st.collage !== b.dataset.col) { st.collage = b.dataset.col; posNow().slots = []; } markCollage(); changed(); }; /* al cambiar los recuadros, las fotos vuelven a centrarse */ });
+  }
+  function markCollage() {
+    if (!$('#col-row .chip')) buildCollage();
+    $$('#col-row .chip[data-col]').forEach(function (b) { b.classList.toggle('on', b.dataset.col === (st.collage || '3')); });
+    var fb = $('#col-frame'); fb.classList.toggle('on', st.frame !== false); fb.textContent = st.frame === false ? 'Sin marco' : 'Marco';
+  }
+
+  /* Filtros: Color + 5 de blanco y negro, con miniaturas arriba de la imagen. */
+  // Dos juegos de filtros: B/N y COLOR (cinemáticos). El botón elegido muestra los suyos; tocarlo otra vez los oculta.
+  var fltMode = 'bn';
+  function filterList(mode) {
+    return [['', 'Color']].concat(Object.keys(MNRender.FILTERS).filter(function (k) { return !!MNRender.FILTERS[k].color === (mode === 'color'); })
+      .map(function (k) { return [k, MNRender.FILTERS[k].label]; }));
+  }
+  function buildFilters() {
+    var el = $('#filters');
+    el.innerHTML = filterList(fltMode).map(function (f) {
+      return '<button class="flt" data-f="' + f[0] + '"><canvas width="96" height="120"></canvas><span>' + f[1] + '</span></button>';
+    }).join('');
+    $$('#filters .flt').forEach(function (b) { b.onclick = function () { setBw(b.dataset.f); }; });
+    $('#flt-toggle').classList.toggle('on', fltMode === 'bn' && !el.classList.contains('closed'));
+    $('#flt-color').classList.toggle('on', fltMode === 'color' && !el.classList.contains('closed'));
+  }
+  function pickMode(mode) {
+    var el = $('#filters');
+    if (fltMode === mode && !el.classList.contains('closed')) el.classList.add('closed');
+    else { fltMode = mode; el.classList.remove('closed'); }
+    buildFilters(); if (st) filterThumbs();
+  }
+  $('#flt-toggle').onclick = function () { pickMode('bn'); };
+  $('#flt-color').onclick = function () { pickMode('color'); };
+  function filterThumbs() {
+    var src = media[0] ? (media[0].kind === 'video' ? media[0].el : media[0].img) : null;
+    $$('#filters .flt').forEach(function (b) {
+      var c = b.querySelector('canvas'); MNRender.thumb(c.getContext('2d'), src, c.width, c.height, b.dataset.f);
+      b.classList.toggle('on', (st.bw || '') === b.dataset.f);
+    });
+  }
+  function setBw(f) {
+    st.bw = f || '';
+    $$('#filters .flt').forEach(function (b) { b.classList.toggle('on', st.bw === b.dataset.f); });
+    changed();
+  }
+
+  /* Opciones de Reel: duración y efecto de video (debajo del título) */
+  function buildReelOptions() {
+    $('#dur-row').innerHTML = [8, 15, 30].map(function (n) { return '<button class="chip sm" data-dur="' + n + '">' + n + ' s</button>'; }).join('');
+    $('#fx-row').innerHTML = [['', 'Sin efecto']].concat(Object.keys(MNRender.FX).map(function (k) { return [k, MNRender.FX[k]]; }))
+      .map(function (f) { return '<button class="chip sm" data-fx="' + f[0] + '">' + f[1] + '</button>'; }).join('');
+    $$('#dur-row .chip').forEach(function (b) { b.onclick = function () { st.reelSecs = +b.dataset.dur; markReelOptions(); renderMediaStrip(); ver++; restartLoop(); }; });
+    $$('#fx-row .chip').forEach(function (b) { b.onclick = function () { st.fx = b.dataset.fx; markReelOptions(); ver++; }; });
+  }
+  function markReelOptions() {
+    $$('#dur-row .chip').forEach(function (b) { b.classList.toggle('on', +b.dataset.dur === st.reelSecs); });
+    $$('#fx-row .chip').forEach(function (b) { b.classList.toggle('on', b.dataset.fx === (st.fx || '')); });
+  }
+
+  /* Calidad de la foto: compara su tamaño con el que necesita la plantilla. */
+  function qualityOf(img) {
+    if (!img) return null;
+    var w = img.videoWidth || img.naturalWidth || img.width, h = img.videoHeight || img.naturalHeight || img.height;
+    var needW = MNRender.W, needH = isReel() ? MNRender.H_REEL : (isCollage() ? MNRender.H * 0.55 : MNRender.H); // en collage cada foto ocupa un recuadro
+    var k = Math.max(needW / w, needH / h); // cuánto hay que agrandarla para cubrir
+    return { w: w, h: h, level: k <= 1.05 ? 'alta' : (k <= 1.6 ? 'media' : 'baja') };
+  }
+  function showQuality() {
+    var el = $('#q-badge'), m = media[0], q = m ? qualityOf(m.kind === 'video' ? m.el : m.img) : null;
+    if (!q) { el.classList.add('hidden'); return; }
+    el.className = 'q-badge q-' + q.level;
+    el.textContent = 'Calidad ' + q.level + ' · ' + q.w + '×' + q.h;
+  }
+
+  /* Fondos */
+  function clearVideo() {
+    media.forEach(function (m) { if (m.kind === 'video') { m.el.pause(); try { URL.revokeObjectURL(m.url); } catch (e) {} } });
+  }
+  function resetPhotoPos() { Object.keys(st.pos).forEach(function (k) { st.pos[k].photo = { x: 0, y: 0, s: 1 }; }); }
+  // En post la imagen reemplaza el fondo; en Reel se agrega a la lista (hasta 8 fotos).
+  function addImage(im) {
+    var q = qualityOf(im);
+    if (q && q.level === 'baja') toast('Esa foto es chica (' + q.w + '×' + q.h + ') y se verá borrosa. Busca una más grande.', 4500);
+    if (isCollage()) {
+      media = media.filter(function (m) { return m.kind === 'img'; });
+      if (media.length >= 3) { toast('Máximo 3 fotos en el collage. Quita una para cambiarla.'); return; }
+      media.push({ kind: 'img', img: im });
+      if (media.length === 3) st.collage = '3';
+      else if (media.length === 2 && !st.collage) st.collage = '3';
+      markCollage();
+    }
+    else if (!isReel() || (media[0] && media[0].kind === 'video')) { clearVideo(); media = [{ kind: 'img', img: im }]; resetPhotoPos(); }
+    else if (media.length >= 8) { toast('Máximo 8 fotos por Reel'); return; }
+    else { if (!media.length) resetPhotoPos(); media.push({ kind: 'img', img: im }); }
+    renderMediaStrip(); filterThumbs(); showQuality(); changed(); restartLoop();
+  }
+  function restartLoop() { if (isReel()) { stopLoop(); startLoop(); } }
+  function renderMediaStrip() {
+    var el = $('#media-list');
+    if (!media.length) { el.innerHTML = '<span class="note">' + (isCollage() ? 'Agrega 2 o 3 fotos de tu galería o de la búsqueda.' : 'Sin fondo todavía. Agrega fotos o un video.') + '</span>'; return; }
+    el.innerHTML = media.map(function (m, i) {
+      var src = m.kind === 'video' ? '' : m.img.src;
+      return '<div class="mthumb">' + (m.kind === 'video' ? '<div class="vbadge">VIDEO<br>' + Math.round(m.el.duration || 0) + ' s</div>' : '<img src="' + esc(src) + '">') +
+        '<button data-rm="' + i + '" aria-label="Quitar">×</button></div>';
+    }).join('');
+    $$('#media-list [data-rm]').forEach(function (b) {
+      b.onclick = function () {
+        var i = +b.dataset.rm; if (media[i] && media[i].kind === 'video') clearVideo();
+        media.splice(i, 1); renderMediaStrip(); filterThumbs(); showQuality(); changed(); restartLoop();
+      };
+    });
+    $('#reel-dur').textContent = 'Duración: ' + Math.round(reelDur()) + ' s';
+  }
+
+  function busy(on, txt) { var b = $('#cv-busy'); b.textContent = txt || 'Cargando foto…'; b.classList.toggle('hidden', !on); }
+  // Avance grande mientras se crea el Reel: porcentaje, barra y tiempo aproximado que falta.
+  function progress(i, total, t0) {
+    var pct = total ? Math.min(99, Math.round(i * 100 / total)) : 0;
+    var el = (Date.now() - t0) / 1000, left = i > 10 ? Math.max(0, Math.round(el / i * (total - i))) : null;
+    expOverlay(true, pct, 'Creando el Reel', (left == null ? 'Calculando tiempo…' : 'Faltan unos ' + (left >= 60 ? Math.floor(left / 60) + ' min ' + (left % 60) + ' s' : left + ' s')) + ' · No cierres la app');
+  }
+
+  function setPhotoFromUrl(url) {
+    busy(true);
+    return nget(url, 'image').then(function (r) { return loadImg(r.data); }).then(function (im) {
+      busy(false); addImage(im); return true;
+    }).catch(function (e) { busy(false); throw e; });
+  }
+  function ogImage(pageUrl) {
+    return nget(pageUrl, 'text').then(function (r) {
+      var h = r.data;
+      var m = h.match(/<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]*content=["']([^"']+)/i) ||
+        h.match(/<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:image["']/i) ||
+        h.match(/<meta[^>]+name=["']twitter:image["'][^>]*content=["']([^"']+)/i);
+      if (!m) throw new Error('La nota no tiene foto principal');
+      return absUrl(m[1].replace(/&amp;/g, '&'), pageUrl);
+    });
+  }
+  function newsPhoto() {
+    if (!current || !current.url) return;
+    // Primero la foto grande de la nota (og:image); si falla, la de la lista.
+    return ogImage(current.url).then(setPhotoFromUrl).catch(function () {
+      if (current.img) return setPhotoFromUrl(current.img);
+      throw new Error('sin foto');
+    }).catch(function () { toast('No encontré la foto de la nota. Prueba Buscar imágenes.'); });
+  }
+
+  function openEditor(it) {
+    current = it;
+    clearVideo(); media = []; lastExport = null; ver++; $('#q-badge').classList.add('hidden');
+    st = { page: st ? st.page : 'morfosis', format: st ? st.format : 'post', bw: st ? st.bw : '',
+      reelSecs: st ? st.reelSecs || 30 : 30, fx: st ? st.fx || '' : '', collage: st ? st.collage || '3' : '3', frame: st ? st.frame !== false : true,
+      name: it.name || '', headline: it.headline || '', pos: {} };
+    $('#f-name').value = st.name; $('#f-head').value = st.headline; $('#f-cap').value = it.caption || '';
+    $('#orig').textContent = it.translated ? '' : 'Esta noticia viene en inglés. Escribe el titular y el caption en español, o pídeselos a Claude.';
+    $('#b-copy-orig').classList.toggle('hidden', it.translated);
+    $('#b-photo-news').classList.toggle('hidden', !!it.blank); $('#b-open').classList.toggle('hidden', !!it.blank);
+    usedBar();
+    show('v-edit');
+    $('.edit-scroll').scrollTop = 0;
+    var F0 = st.bw && MNRender.FILTERS[st.bw]; fltMode = F0 && F0.color ? 'color' : 'bn'; buildFilters();
+    if (!$('#fx-row .chip')) buildReelOptions();
+    setPage(st.page); setBw(st.bw); setFormat(st.format); filterThumbs(); markReelOptions();
+    if (it.blank) { toast('Nota en blanco: escribe el texto y elige una foto de tu galería o de la búsqueda.', 4000); }
+    else if (it.img && it.translated) setPhotoFromUrl(it.img).catch(function () { newsPhoto(); });
+    else newsPhoto();
+  }
+  // Aviso en el editor si la noticia ya está marcada como publicada, con botón para desmarcar.
+  function usedBar() {
+    var on = !!(current && current.url && isPub(current.url));
+    $('#used-bar').classList.toggle('hidden', !on);
+    if (on) { var l = pubLines(current.url); $('#used-txt').textContent = l.length ? l.join(' / ') : 'Esta noticia está marcada como publicada.'; }
+  }
+  $('#b-unmark').onclick = function () { if (current) { unmarkPublished(current.url); usedBar(); toast('Lista para publicarse otra vez'); } };
+  $('#f-name').oninput = function () { st.name = this.value; changed(); };
+  $('#f-head').oninput = function () { st.headline = this.value; changed(); };
+  $('#f-cap').oninput = function () { ver++; };
+  $('#btn-back').onclick = function () { stopLoop(); back(); };
+  $('#b-photo-news').onclick = newsPhoto;
+  $('#b-reset').onclick = function () { st.pos[MNRender.posKey(st)] = MNRender.newPos(); changed(); };
+  $('#b-open').onclick = function () { if (current) A ? A.openUrl(current.url) : window.open(current.url); };
+  $('#b-copy-orig').onclick = function () { if (current) { copy(current.orig || current.headline); toast('Título original copiado'); } };
+  function copy(t) { if (A) A.copy(t); else if (navigator.clipboard) navigator.clipboard.writeText(t); }
+
+  // Galería del teléfono: fotos (varias en Reel) y video.
+  $('#b-photo-gallery').onclick = function () { (isReel() || isCollage() ? $('#file-multi') : $('#file')).click(); };
+  function readImages(files) {
+    var list = Array.prototype.slice.call(files || []);
+    list.reduce(function (p, f) {
+      return p.then(function () {
+        return new Promise(function (res) {
+          var fr = new FileReader();
+          fr.onload = function () { loadImg(fr.result).then(addImage).catch(function () {}).then(res); };
+          fr.onerror = res; fr.readAsDataURL(f);
+        });
+      });
+    }, Promise.resolve());
+  }
+  $('#file').onchange = function () { readImages(this.files); this.value = ''; };
+  $('#file-multi').onchange = function () { readImages(this.files); this.value = ''; };
+  $('#b-video-gallery').onclick = function () { $('#file-video').click(); };
+  $('#file-video').onchange = function () {
+    var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+    var url = URL.createObjectURL(f), v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.loop = true; v.preload = 'auto'; v.setAttribute('playsinline', '');
+    busy(true, 'Cargando video…');
+    v.onloadeddata = function () {
+      busy(false); clearVideo();
+      media = [{ kind: 'video', el: v, url: url }]; resetPhotoPos();
+      renderMediaStrip(); filterThumbs(); showQuality(); changed(); restartLoop();
+    };
+    v.onerror = function () { busy(false); toast('No pude abrir ese video. Prueba con otro (MP4).'); };
+    v.src = url; v.load();
+  };
+
+  /* Arrastrar título y foto; con dos dedos: tamaño del título o zoom de la foto */
+  var pts = {}, gesture = null;
+  function toCanvas(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; }
+  function inRect(t, p, m) { return t && p.x >= t.x - m && p.x <= t.x + t.w + m && p.y >= t.y - m && p.y <= t.y + t.h + m; }
+  function inTitle(p) { return inRect(titleRect, p, 30); }
+  function inLogo(p) { return !inTitle(p) && inRect(titleRect && titleRect.logo, p, 20); }
+  function lp(pos) { if (!pos.logo) pos.logo = { dx: 0, dy: 0, s: 1 }; return pos.logo; }
+  // Collage: recuadro de foto bajo el dedo.
+  function slotAt(p) {
+    var sl = isCollage() && titleRect && titleRect.slots; if (!sl) return -1;
+    for (var i = 0; i < sl.length; i++) if (inRect(sl[i], p, 6)) return i;
+    return -1;
+  }
+  function sp(pos, i) { if (!pos.slots) pos.slots = []; if (!pos.slots[i]) pos.slots[i] = { x: 0, y: 0, s: 1 }; return pos.slots[i]; }
+  // Línea del degradado: el círculo (arriba/abajo o a los lados) y la línea misma (solo arriba/abajo).
+  function gradHit(p) {
+    var g = !isCollage() && titleRect && titleRect.grad; if (!g) return null;
+    if (Math.hypot(p.x - gradHandleX(g.gi), p.y - g.y) <= GR + 26) return 'handle';
+    var dy = Math.abs(p.y - g.y);
+    if (dy <= 14 || (dy <= 30 && !inTitle(p))) return 'line'; // encima del título, solo muy cerca de la línea
+    return null;
+  }
+  var lastHandleTap = 0;
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  cv.addEventListener('pointerdown', function (e) {
+    if (!st || exporting) return;
+    cv.setPointerCapture(e.pointerId);
+    pts[e.pointerId] = toCanvas(e);
+    var ids = Object.keys(pts), pos = posNow();
+    if (ids.length === 1) {
+      var p = pts[ids[0]], gh = gradHit(p), g = titleRect && titleRect.grad, si = slotAt(p);
+      if (gh === 'handle') {
+        var now = Date.now();
+        if (now - lastHandleTap < 380) { pos.grad = null; pos.gi = null; lastHandleTap = 0; gesture = null; toast('Degradado como estaba'); changed(); return; }
+        lastHandleTap = now;
+      }
+      gesture = gh === 'handle' ? { mode: 'grad', axis: null, sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }
+        : gh === 'line' ? { mode: 'grad', axis: 'y', sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }
+        : inTitle(p) ? { mode: 'title', sx: p.x, sy: p.y, ox: pos.title.dx, oy: pos.title.dy }
+        : inLogo(p) ? { mode: 'logo', sx: p.x, sy: p.y, ox: lp(pos).dx, oy: lp(pos).dy }
+        : si >= 0 ? { mode: 'slot', i: si, sx: p.x, sy: p.y, ox: sp(pos, si).x, oy: sp(pos, si).y }
+        : isCollage() ? null
+        : { mode: 'photo', sx: p.x, sy: p.y, ox: pos.photo.x, oy: pos.photo.y };
+    } else if (ids.length === 2) {
+      var a = pts[ids[0]], b = pts[ids[1]], mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      var sj = gesture && gesture.mode === 'slot' ? gesture.i : slotAt(mid);
+      if (gesture && gesture.mode === 'grad') {
+        // con un segundo dedo sobre la línea no hace nada más
+      } else if (inTitle(mid) || inTitle(a) || inTitle(b)) {
+        gesture = { mode: 'pinchTitle', d: dist(a, b), s: pos.title.s || 1, ox: pos.title.dx, oy: pos.title.dy, cx: mid.x, cy: mid.y };
+      } else if (inLogo(mid) || inLogo(a) || inLogo(b) || (gesture && gesture.mode === 'logo')) {
+        gesture = { mode: 'pinchLogo', d: dist(a, b), s: lp(pos).s || 1, ox: lp(pos).dx, oy: lp(pos).dy, cx: mid.x, cy: mid.y };
+      } else if (isCollage()) {
+        gesture = sj >= 0 ? { mode: 'pinchSlot', i: sj, d: dist(a, b), s: sp(pos, sj).s || 1, ox: sp(pos, sj).x, oy: sp(pos, sj).y, cx: mid.x, cy: mid.y } : null;
+      } else {
+        gesture = { mode: 'pinch', d: dist(a, b), s: pos.photo.s, ox: pos.photo.x, oy: pos.photo.y, cx: mid.x, cy: mid.y };
+      }
+    }
+  });
+  cv.addEventListener('pointermove', function (e) {
+    if (!pts[e.pointerId] || !gesture) return;
+    pts[e.pointerId] = toCanvas(e);
+    var ids = Object.keys(pts), pos = posNow();
+    if (gesture.mode === 'grad' && ids.length >= 1) {
+      var gp = pts[ids[0]], ddx = gp.x - gesture.sx, ddy = gp.y - gesture.sy;
+      if (!gesture.axis) { if (Math.abs(ddx) < 18 && Math.abs(ddy) < 18) return; gesture.axis = Math.abs(ddx) > Math.abs(ddy) ? 'x' : 'y'; lastHandleTap = 0; }
+      if (gesture.axis === 'y') pos.grad = Math.round(Math.max(gesture.min, Math.min(gesture.max, gesture.oy + ddy)));
+      else pos.gi = Math.round(Math.max(0.1, Math.min(1, gesture.ogi + ddx * 0.9 / (GX1 - GX0))) * 100) / 100;
+    } else if (gesture.mode === 'slot' && ids.length === 1) {
+      var sq = pts[ids[0]], s0 = sp(pos, gesture.i); s0.x = gesture.ox + sq.x - gesture.sx; s0.y = gesture.oy + sq.y - gesture.sy;
+    } else if (gesture.mode === 'pinchSlot' && ids.length >= 2) {
+      var u1 = pts[ids[0]], u2 = pts[ids[1]], s1 = sp(pos, gesture.i);
+      s1.s = Math.max(0.5, Math.min(6, gesture.s * dist(u1, u2) / gesture.d));
+      s1.x = gesture.ox + ((u1.x + u2.x) / 2 - gesture.cx); s1.y = gesture.oy + ((u1.y + u2.y) / 2 - gesture.cy);
+    } else if (gesture.mode === 'title' && ids.length === 1) {
+      var p = pts[ids[0]]; pos.title.dx = gesture.ox + p.x - gesture.sx; pos.title.dy = gesture.oy + p.y - gesture.sy;
+    } else if (gesture.mode === 'logo' && ids.length === 1) {
+      var l = pts[ids[0]]; lp(pos).dx = gesture.ox + l.x - gesture.sx; lp(pos).dy = gesture.oy + l.y - gesture.sy;
+    } else if (gesture.mode === 'pinchLogo' && ids.length >= 2) {
+      var g1 = pts[ids[0]], g2 = pts[ids[1]];
+      lp(pos).s = Math.max(0.4, Math.min(2.5, gesture.s * dist(g1, g2) / gesture.d));
+      lp(pos).dx = gesture.ox + ((g1.x + g2.x) / 2 - gesture.cx); lp(pos).dy = gesture.oy + ((g1.y + g2.y) / 2 - gesture.cy);
+    } else if (gesture.mode === 'photo' && ids.length === 1) {
+      var q = pts[ids[0]]; pos.photo.x = gesture.ox + q.x - gesture.sx; pos.photo.y = gesture.oy + q.y - gesture.sy;
+    } else if (gesture.mode === 'pinch' && ids.length >= 2) {
+      var a = pts[ids[0]], b = pts[ids[1]], k = dist(a, b) / gesture.d;
+      pos.photo.s = Math.max(0.5, Math.min(6, gesture.s * k));
+      pos.photo.x = gesture.ox + ((a.x + b.x) / 2 - gesture.cx); pos.photo.y = gesture.oy + ((a.y + b.y) / 2 - gesture.cy);
+    } else if (gesture.mode === 'pinchTitle' && ids.length >= 2) {
+      var c1 = pts[ids[0]], c2 = pts[ids[1]];
+      pos.title.s = Math.max(0.5, Math.min(2.2, gesture.s * dist(c1, c2) / gesture.d));
+      pos.title.dx = gesture.ox + ((c1.x + c2.x) / 2 - gesture.cx); pos.title.dy = gesture.oy + ((c1.y + c2.y) / 2 - gesture.cy);
+    }
+    changed();
+  });
+  function up(e) {
+    delete pts[e.pointerId];
+    var ids = Object.keys(pts);
+    if (ids.length === 1) {
+      var p = pts[ids[0]], pos = posNow();
+      gesture = gesture && gesture.mode === 'grad' ? gesture
+        : gesture && gesture.mode === 'pinchTitle' ? { mode: 'title', sx: p.x, sy: p.y, ox: pos.title.dx, oy: pos.title.dy }
+        : gesture && gesture.mode === 'pinchLogo' ? { mode: 'logo', sx: p.x, sy: p.y, ox: lp(pos).dx, oy: lp(pos).dy }
+        : gesture && gesture.mode === 'pinchSlot' ? { mode: 'slot', i: gesture.i, sx: p.x, sy: p.y, ox: sp(pos, gesture.i).x, oy: sp(pos, gesture.i).y }
+        : isCollage() ? null
+        : { mode: 'photo', sx: p.x, sy: p.y, ox: pos.photo.x, oy: pos.photo.y };
+    }
+    else if (!ids.length) { gesture = null; changed(); }
+  }
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+
+  /* Guardar y compartir */
+  function jpegB64() { staticBg(); MNRender.render(ctx, st, assets, cfg); var b = cv.toDataURL('image/jpeg', 0.95).split(',')[1]; draw(); return b; } // la vista previa vuelve con la línea
+  function slug() { return (st.name || 'post').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40); }
+  function fileName(ext) { return (st.page === 'memes' ? 'metalmemesmx' : 'metalmorfosis') + '-' + slug() + '-' + Date.now() + '.' + (ext || 'jpg'); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function seekVideo(v, t) {
+    return new Promise(function (res) {
+      var done = false, fin = function () { if (done) return; done = true; v.removeEventListener('seeked', fin); res(); };
+      v.addEventListener('seeked', fin); v.currentTime = t; setTimeout(fin, 2000);
+    });
+  }
+
+  // Dibuja cada cuadro del Reel y lo manda al codificador del teléfono (MP4 H.264, 30 cuadros por segundo).
+  function exportReel() {
+    if (lastExport && lastExport.ver === ver) return Promise.resolve(lastExport.name);
+    if (!A || !A.videoBegin) return Promise.reject(new Error('Esta función solo está en la app de Android'));
+    stopLoop(); exporting = true; cancelExport = false; $('#v-edit').classList.add('exporting');
+    if (A.keepScreen) A.keepScreen(true);
+    var fps = 30, dur = reelDur(), total = Math.round(dur * fps), t0 = Date.now();
+    var v = media[0] && media[0].kind === 'video' ? media[0].el : null;
+    var r = A.videoBegin(MNRender.W, MNRender.H_REEL, fps);
+    function done() { exporting = false; $('#v-edit').classList.remove('exporting'); expOverlay(false); if (A.keepScreen) A.keepScreen(false); startLoop(); }
+    if (r !== 'ok') { done(); return Promise.reject(new Error(r)); }
+    // Con una sola foto, el flotado se repite cada LOOP s: se crea la entrada y un ciclo, y el resto se repite ya codificado.
+    var draw = total;
+    if (!v && media.length <= 1 && A.videoLoop) {
+      var S = Math.ceil(MNRender.loopStart(st.headline) * fps), Lf = Math.round(MNRender.LOOP * fps), margin = Math.round(fps * 1.2);
+      if (S + Lf + margin < total && A.videoLoop(S, Lf, total) === 'ok') draw = S + Lf + margin;
+    }
+    var i = 0, live = !!A.liveCapture, liveT0 = performance.now();
+    if (live && v) { v.currentTime = 0; v.play().catch(function () {}); }
+    function step() {
+      if (cancelExport) throw new Error('cancelado');
+      if (i >= draw) {
+        expOverlay(true, 100, 'Terminando el video…');
+        return sleep(30).then(function () { return A.videoEnd(); }).then(function (end) { // en la web termina de forma asíncrona
+          if (end.indexOf('ok:') !== 0) throw new Error(end);
+          return end.slice(3);
+        });
+      }
+      var t = i / fps, a = MNRender.anim(t, st.headline); a.fx = st.fx;
+      var vd = v ? (v.duration || dur) : 0;
+      // En la web el video se graba en tiempo real: el fondo de video corre solo y cada cuadro espera su momento.
+      return (v && !live ? seekVideo(v, Math.min(t % vd, vd - 0.05)) : Promise.resolve()).then(function () {
+        bgAt(t, a);
+        titleRect = MNRender.render(ctx, st, assets, cfg, a);
+        var res = A.videoFrame(live ? '' : cv.toDataURL('image/jpeg', 0.85).split(',')[1]);
+        if (res !== 'ok') throw new Error(res);
+        i++;
+        progress(i, draw, t0);
+        return sleep(live ? Math.max(0, liveT0 + i * 1000 / fps - performance.now()) : 0).then(step);
+      });
+    }
+    progress(0, draw, t0);
+    return step().then(function (name) {
+      lastExport = { ver: ver, name: name };
+      done();
+      return name;
+    }, function (e) {
+      if (A.videoCancel) A.videoCancel();
+      done();
+      throw e;
+    });
+  }
+  var cancelExport = false;
+  // Avance a pantalla completa con botón Cancelar.
+  function expOverlay(on, pct, txt, sub) {
+    var o = $('#exp');
+    o.classList.toggle('hidden', !on);
+    if (!on) return;
+    $('#exp-pct').textContent = (pct || 0) + '%';
+    $('#exp-bar').style.width = (pct || 0) + '%';
+    $('#exp-txt').textContent = txt || 'Creando el Reel';
+    $('#exp-sub').textContent = sub || '';
+  }
+  $('#exp-cancel').onclick = function () { cancelExport = true; $('#exp-sub').textContent = 'Cancelando…'; };
+  // Al salir de la nota se pregunta si se publicó (solo si se compartió o guardó algo).
+  var shared = null; // { page, format }
+  function noteShared() { if (current && current.url) shared = { page: st.page, format: st.format === 'reel' ? 'reel' : 'post' }; } // el collage cuenta como post
+  function askPublished() {
+    if (!shared || !current || !current.url || !user) return false;
+    var sh = shared, url = current.url; shared = null;
+    showSheet('¿Publicaste la nota?', [
+      { label: 'Sí, la publiqué', primary: true, fn: function () { markPublished(url, sh.page, sh.format); toast('Marcada como publicada en ' + PAGE_NAME[sh.page]); back(); } },
+      { label: 'No', fn: function () { back(); } }
+    ], true);
+    return true;
+  }
+  function needsBg(what) { return media.length || confirm('El ' + what + ' no tiene foto. ¿Seguir así?'); }
+
+  $('#b-save').onclick = function () {
+    if (exporting) return;
+    if (isReel()) {
+      if (!needsBg('Reel')) return;
+      exportReel().then(function (name) {
+        var r = A.saveVideo(name, fileName('mp4'));
+        toast(r === 'ok' ? (A.liveCapture ? 'Toca Guardar el Reel y elige Guardar video' : 'Video guardado en Galería › Movies › Metal News') : 'No se pudo guardar: ' + r, 3500);
+        if (r === 'ok') noteShared();
+      }).catch(function (e) { toast('No pude crear el video: ' + e.message, 5000); });
+      return;
+    }
+    if (!needsBg('post')) return;
+    if (A) {
+      var r = A.saveImage(jpegB64(), fileName());
+      toast(r === 'ok' ? (A.liveCapture ? 'Elige Guardar imagen para dejarla en tus fotos' : 'Imagen guardada en Galería › Pictures › Metal News') : 'No se pudo guardar: ' + r);
+      if (r === 'ok') noteShared();
+    } else {
+      var a = document.createElement('a'); a.href = 'data:image/jpeg;base64,' + jpegB64(); a.download = fileName(); a.click();
+    }
+  };
+  $('#b-share').onclick = function () {
+    if (exporting) return;
+    var cap = finalCaption();
+    if (isReel()) {
+      if (!needsBg('Reel')) return;
+      exportReel().then(function (name) {
+        var r = A.shareVideo(name, cap);
+        if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
+        toast('Caption copiado. Pégalo en Instagram.', 4000);
+        noteShared();
+      }).catch(function (e) { toast('No pude crear el video: ' + e.message, 5000); });
+      return;
+    }
+    if (!needsBg('post')) return;
+    if (A) {
+      var r = A.share(jpegB64(), cap, fileName());
+      if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
+      toast('Caption copiado. Pégalo en Instagram.', 4000);
+    } else { copy(cap); toast('Caption copiado'); }
+    noteShared();
+  };
+
+  /* ---------- Buscador de imágenes ---------- */
+  function decodeEntities(s) { var t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
+  function searchBing(q) {
+    var u = 'https://www.bing.com/images/search?q=' + encodeURIComponent(q) + '&form=HDRSC2&first=1&qft=+filterui:imagesize-large';
+    return nget(u, 'text').then(function (r) {
+      var out = [], re = /\sm="(\{[^"]*?\})"/g, m;
+      while ((m = re.exec(r.data)) && out.length < 60) {
+        try {
+          var j = JSON.parse(decodeEntities(m[1]));
+          if (j.murl) out.push({ full: j.murl, thumb: j.turl || j.murl });
+        } catch (e) {}
+      }
+      return out;
+    });
+  }
+  function runSearch() {
+    var q = $('#s-q').value.trim(); if (!q) return;
+    var msg = $('#s-msg'), grid = $('#s-grid');
+    msg.textContent = 'Buscando…'; msg.classList.remove('err'); grid.innerHTML = '';
+    searchBing(q).then(function (res) {
+      if (!res.length) { msg.textContent = 'No encontré imágenes. Prueba con otras palabras.'; return; }
+      msg.textContent = 'Toca una imagen para usarla.';
+      grid.innerHTML = res.map(function (x, i) { return '<img loading="lazy" referrerpolicy="no-referrer" data-i="' + i + '" src="' + esc(x.thumb) + '">'; }).join('');
+      $$('#s-grid img').forEach(function (im) {
+        im.onerror = function () { im.remove(); };
+        im.onclick = function () {
+          var x = res[+im.dataset.i];
+          back();
+          setPhotoFromUrl(x.full).catch(function () { return setPhotoFromUrl(x.thumb); })
+            .catch(function () { toast('No pude descargar esa imagen. Elige otra.'); });
+        };
+      });
+    }).catch(function (e) { msg.textContent = 'No pude buscar imágenes: ' + e.message; msg.classList.add('err'); });
+  }
+  $('#b-photo-search').onclick = function () {
+    var q = (st.name || st.headline || 'metal') + (st.name ? ' live' : '');
+    if (A && A.openImageSearch) { A.openImageSearch(q); return; } // Google Imágenes dentro de la app
+    $('#s-q').value = q;
+    show('v-search'); runSearch();
+  };
+  window.__pickedImage = function (u) {
+    if (!st) return;
+    if (/^data:image\//.test(u)) {
+      loadImg(u).then(function (im) {
+        addImage(im);
+        if (im.width < 600) toast('Esa es una miniatura. Para mejor calidad, abre la foto grande antes de elegirla.', 4500);
+      });
+      return;
+    }
+    setPhotoFromUrl(u).catch(function () { toast('No pude descargar esa imagen. Ábrela grande o elige otra.', 4000); });
+  };
+  $('#s-back').onclick = back;
+  $('#s-go').onclick = runSearch;
+  $('#s-q').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); this.blur(); runSearch(); } };
+
+  /* ---------- Ajustes ---------- */
+  var CFG_FIELDS = ['sigMorfosis', 'morfosisCta', 'sigMemes', 'memesBar1', 'memesBar2', 'supaUrl', 'supaKey', 'table'];
+  function fillSettings() {
+    CFG_FIELDS.forEach(function (k) { $('#c-' + k).value = cfg[k] || ''; });
+    $('#c-feeds').value = (cfg.feeds || []).map(function (f) { return f[0] + ' | ' + f[1]; }).join('\n');
+    var L = window.MN_LOGOS || {};
+    $('#lg-morfosis').src = cfg.logoMorfosis || L.morfosis || ''; $('#lg-memes').src = cfg.logoMemes || L.memes || '';
+    $('#ver').textContent = 'MMMX News ' + (A && A.appVersion ? A.appVersion() : 'web');
+  }
+  $('#btn-settings').onclick = function () { fillSettings(); show('v-settings'); };
+  $('#st-back').onclick = back;
+  $('#st-save').onclick = function () {
+    CFG_FIELDS.forEach(function (k) { cfg[k] = $('#c-' + k).value; });
+    cfg.feeds = $('#c-feeds').value.split('\n').map(function (l) {
+      var p = l.split('|'); return p.length >= 2 ? [p[0].trim(), p.slice(1).join('|').trim()] : null;
+    }).filter(function (x) { return x && x[1]; });
+    saveCfg(); loadLogos(); toast('Ajustes guardados'); liveItems = []; dayItems = [];
+    back(); refresh();
+  };
+  var logoTarget = null;
+  $$('[data-logo]').forEach(function (b) { b.onclick = function () { logoTarget = b.dataset.logo; $('#logo-file').click(); }; });
+  $$('[data-logo-clear]').forEach(function (b) { b.onclick = function () { cfg[b.dataset.logoClear] = null; saveCfg(); fillSettings(); loadLogos(); toast('Logo quitado'); }; });
+  $('#logo-file').onchange = function () {
+    var f = this.files && this.files[0]; if (!f || !logoTarget) return;
+    var fr = new FileReader(), key = logoTarget;
+    fr.onload = function () {
+      // Reduce el logo a máx. 900 px para que quepa en el almacenamiento de la app.
+      loadImg(fr.result).then(function (im) {
+        var s = Math.min(1, 900 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        cfg[key] = c.toDataURL('image/png'); saveCfg(); fillSettings(); loadLogos(); toast('Logo cargado');
+      });
+    };
+    fr.readAsDataURL(f); this.value = '';
+  };
+
+  /* ---------- Pantalla de usuario ---------- */
+  var pickU = null;
+  function buildUsers() {
+    pickU = user ? user.ini : USERS[0][1];
+    $('#u-grid').innerHTML = USERS.map(function (u) {
+      return '<button class="ubtn" data-ini="' + u[1] + '"><b>' + u[1] + '</b><span>' + u[0] + '</span></button>';
+    }).join('');
+    function mark() {
+      $$('#u-grid .ubtn').forEach(function (b) { b.classList.toggle('on', b.dataset.ini === pickU); });
+      var u = USERS.filter(function (x) { return x[1] === pickU; })[0];
+      $('#u-go').textContent = 'Entrar como ' + (u ? u[0] : '');
+    }
+    $$('#u-grid .ubtn').forEach(function (b) { b.onclick = function () { pickU = b.dataset.ini; mark(); }; });
+    mark();
+    var L = window.MN_LOGOS || {}; if (L.rockrphoto) $('#u-powered').src = L.rockrphoto;
+  }
+  $('#u-go').onclick = function () {
+    var u = USERS.filter(function (x) { return x[1] === pickU; })[0]; if (!u) return;
+    saveUser({ name: u[0], ini: u[1] }); whoLine();
+    if (stack.length > 1) back(); else { $$('.view').forEach(function (v) { v.classList.toggle('active', v.id === 'v-list'); }); stack = ['v-list']; }
+    renderList();
+  };
+  function whoLine() { $('#who').innerHTML = user ? 'Publica: <b>' + esc(user.name) + ' (' + esc(user.ini) + ')</b> · <u>cambiar</u>' : 'Elige tu usuario'; }
+  $('#who').onclick = function () { buildUsers(); show('v-user'); };
+  (function headerLogos() { var L = window.MN_LOGOS || {}; if (L.morfosis) $('#hl-morfosis').src = L.morfosis; if (L.memes) $('#hl-memes').src = L.memes; })();
+  whoLine();
+  if (!user) { buildUsers(); $$('.view').forEach(function (v) { v.classList.toggle('active', v.id === 'v-user'); }); stack = ['v-user']; }
+
+  /* ---------- Inicio ---------- */
+  Promise.all([
+    document.fonts.load('80px "Anton"'), document.fonts.load('80px "Bebas Neue"'), document.fonts.load('40px "Oswald"'), loadLogos()
+  ]).catch(function () {}).then(function () { refresh(); });
+})();
