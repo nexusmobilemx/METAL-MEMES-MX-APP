@@ -202,7 +202,7 @@
         '<div class="tx"><div class="nm">' + esc(it.name || it.source) + '</div><div class="hd">' + esc(it.headline) + '</div>' +
         '<div class="mt">' + esc(it.source) + ' · ' + esc(fmtDate(it.date)) + '</div>' +
         lines.map(function (l) { return '<div class="pub">' + esc(l) + '</div>'; }).join('') + '</div>' +
-        (isUsed ? '<span class="badge">Publicada</span>' : (tab === 'vivo' ? '<span class="badge en">Inglés</span>' : '')) + '</div>';
+        (isUsed ? '<span class="badge">Publicada</span>' : (tab === 'vivo' && !it.translated ? '<span class="badge en">Inglés</span>' : '')) + '</div>';
     }).join('') + more;
     if (tab === 'dia' && !items.length && old.length && !showOld) el.insertAdjacentHTML('beforeend', '<p class="empty">Todavía no hay noticias de hoy ni de ayer.</p>');
     $$('#list .card').forEach(function (c) {
