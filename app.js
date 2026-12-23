@@ -28,9 +28,12 @@
       ['Death Metal Underground', 'https://www.deathmetal.org/feed/'],
       ['Metalcry', 'https://www.metalcry.com/feed/'],
       ['Track to Hell', 'https://tracktohell.com/feed/'],
-      ['En Tijuana Hay Rock', 'https://entijuanahayrock.substack.com/feed']
+      ['En Tijuana Hay Rock', 'https://entijuanahayrock.substack.com/feed'],
+      ['El Cuartel del Metal', 'https://cuarteldelmetal.com/feed/'],
+      ['El Club Del Rock', 'https://elclubdelrock.com/feed/'],
+      ['Intense Metal', 'https://www.intensemetal.com.mx/noticias?format=rss']
     ],
-    feedsV: 24,
+    feedsV: 25,
     pubTable: 'metal_publicaciones',
     sigMorfosis: '#metalmorfosismx',
     sigMemes: 'Sigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx',
@@ -53,11 +56,11 @@
     if (out.sigMorfosis === OLD[0] || out.sigMorfosis === OLD[2]) out.sigMorfosis = DEFAULTS.sigMorfosis;
     if (out.sigMemes === OLD[1] || out.sigMemes === OLD[3]) out.sigMemes = DEFAULTS.sigMemes;
     // v2.3: se suman las fuentes nuevas (también en español) a la lista guardada, una sola vez.
-    if ((c.feedsV || 0) < 24 && Array.isArray(out.feeds)) { // v2.3 y v2.4: fuentes nuevas
+    if ((c.feedsV || 0) < 25 && Array.isArray(out.feeds)) { // v2.3 y v2.4: fuentes nuevas
       var have = {}; out.feeds.forEach(function (f) { have[f[1]] = 1; });
       DEFAULTS.feeds.forEach(function (f) { if (!have[f[1]]) out.feeds.push(f); });
       out.feeds = out.feeds.filter(function (f) { return f[1] !== 'https://es.rollingstone.com/etiqueta/metal/feed/'; }); // no responde desde la web
-      out.feedsV = 24;
+      out.feedsV = 25;
     }
     return out;
   }
@@ -188,8 +191,14 @@
     var y = new Date(); y.setHours(0, 0, 0, 0); y.setDate(y.getDate() - 1);
     return d >= y;
   }
+  var BLOCKED = ['summainferno.com', 'summa inferno'];
+  function blockedSource(it) {
+    var t = ((it.url || '') + ' ' + (it.source || '')).toLowerCase();
+    return BLOCKED.some(function (b) { return t.indexOf(b) >= 0; });
+  }
   function renderList() {
-    var all = tab === 'dia' ? dayItems : liveItems, el = $('#list');
+    // Medios que César pidió no usar (dic 22: Summa Inferno).
+    var all = (tab === 'dia' ? dayItems : liveItems).filter(function (it) { return !blockedSource(it); }), el = $('#list');
     var old = tab === 'dia' ? all.filter(function (it) { return !isRecent(it); }) : [];
     var items = tab === 'dia' && !showOld ? all.filter(isRecent) : all;
     var blank = '<div class="card blank" data-blank="1"><div class="noimg plus">+</div><div class="tx"><div class="nm">Nota en blanco</div>' +
