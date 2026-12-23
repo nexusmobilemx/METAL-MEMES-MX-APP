@@ -21,12 +21,20 @@
       ['Decibel', 'https://www.decibelmagazine.com/feed/'],
       ['Rolling Stone en Español', 'https://es.rollingstone.com/etiqueta/metal/feed/'],
       ['MariskalRock', 'https://www.mariskalrock.com/feed/'],
-      ['WARP.la', 'https://warp.la/feed/']
+      ['WARP.la', 'https://warp.la/feed/'],
+      ['No Clean Singing', 'https://www.nocleansinging.com/feed/'],
+      ['Angry Metal Guy', 'https://www.angrymetalguy.com/feed/'],
+      ['Metal Underground', 'https://feeds.feedburner.com/metalunderground'],
+      ['Black Metal Zine', 'https://blackmetalzine.com/feed/'],
+      ['Death Metal Underground', 'https://www.deathmetal.org/feed/'],
+      ['Metalcry', 'https://www.metalcry.com/feed/'],
+      ['Track to Hell', 'https://tracktohell.com/feed/'],
+      ['En Tijuana Hay Rock', 'https://entijuanahayrock.substack.com/feed']
     ],
-    feedsV: 23,
+    feedsV: 24,
     pubTable: 'metal_publicaciones',
-    sigMorfosis: 'Fuente: {fuente}\n\n#metalmorfosismx',
-    sigMemes: 'Fuente: {fuente}\n\nSigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx',
+    sigMorfosis: '#metalmorfosismx',
+    sigMemes: 'Sigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx',
     morfosisCta: 'Sigue leyendo',
     memesBar1: 'Sigue nuestro canal de YouTube:',
     memesBar2: 'Metal Memes MX',
@@ -41,13 +49,15 @@
     // v2.1: firmas de fábrica anteriores pasan a la nueva (solo el hashtag de la página).
     var OLD = ['Fuente: {fuente}\n\n#metal #rock #metalmorfosis #noticiasmetal #metalheads',
       'Fuente: {fuente}\n\nSigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx #metal #rock #noticiasmetal'];
-    if (out.sigMorfosis === OLD[0]) out.sigMorfosis = DEFAULTS.sigMorfosis;
-    if (out.sigMemes === OLD[1]) out.sigMemes = DEFAULTS.sigMemes;
+    // v2.4: el caption ya no lleva la línea de la fuente.
+    OLD.push('Fuente: {fuente}\n\n#metalmorfosismx', 'Fuente: {fuente}\n\nSigue nuestro canal de YouTube: Metal Memes MX\n\n#metalmemesmx');
+    if (out.sigMorfosis === OLD[0] || out.sigMorfosis === OLD[2]) out.sigMorfosis = DEFAULTS.sigMorfosis;
+    if (out.sigMemes === OLD[1] || out.sigMemes === OLD[3]) out.sigMemes = DEFAULTS.sigMemes;
     // v2.3: se suman las fuentes nuevas (también en español) a la lista guardada, una sola vez.
-    if ((c.feedsV || 0) < 23 && Array.isArray(out.feeds)) {
+    if ((c.feedsV || 0) < 24 && Array.isArray(out.feeds)) { // v2.3 y v2.4: fuentes nuevas
       var have = {}; out.feeds.forEach(function (f) { have[f[1]] = 1; });
       DEFAULTS.feeds.forEach(function (f) { if (!have[f[1]]) out.feeds.push(f); });
-      out.feedsV = 23;
+      out.feedsV = 24;
     }
     return out;
   }
@@ -462,7 +472,7 @@
     st.format = f;
     $$('#seg-format button').forEach(function (b) { b.classList.toggle('on', b.dataset.format === f); });
     var col = f === 'collage';
-    cv.height = f === 'reel' ? MNRender.H_REEL : MNRender.H;
+    cv.height = MNRender.heightOf(st);
     $('.canvas-wrap').classList.toggle('reel', f === 'reel');
     $('#reel-media').classList.toggle('hidden', f !== 'reel' && !col);
     $('#reel-opts').classList.toggle('hidden', col); $('#col-box').classList.toggle('hidden', !col);
@@ -493,13 +503,15 @@
   function buildCollage() {
     var C = MNRender.COLLAGES;
     $('#col-row').innerHTML = Object.keys(C).map(function (k) { return '<button class="chip sm" data-col="' + k + '">' + C[k] + '</button>'; }).join('') +
-      '<button class="chip sm frame" id="col-frame">Marco</button>';
+      '<button class="chip sm frame" id="col-frame">Marco</button><button class="chip sm" id="col-ratio">4:5</button>';
+    $('#col-ratio').onclick = function () { st.colRatio = st.colRatio === '45' ? '' : '45'; cv.height = MNRender.heightOf(st); markCollage(); changed(); }; // collage 3:4 o 4:5
     $('#col-frame').onclick = function () { st.frame = st.frame === false; markCollage(); changed(); }; // prende o apaga el marco blanco
     $$('#col-row .chip[data-col]').forEach(function (b) { b.onclick = function () { if (st.collage !== b.dataset.col) { st.collage = b.dataset.col; posNow().slots = []; } markCollage(); changed(); }; /* al cambiar los recuadros, las fotos vuelven a centrarse */ });
   }
   function markCollage() {
     if (!$('#col-row .chip')) buildCollage();
     $$('#col-row .chip[data-col]').forEach(function (b) { b.classList.toggle('on', b.dataset.col === (st.collage || '3')); });
+    var rb = $('#col-ratio'); rb.classList.toggle('on', st.colRatio === '45'); rb.textContent = st.colRatio === '45' ? '4:5' : '3:4';
     var fb = $('#col-frame'); fb.classList.toggle('on', st.frame !== false); fb.textContent = st.frame === false ? 'Sin marco' : 'Marco';
   }
 
@@ -557,7 +569,7 @@
   function qualityOf(img) {
     if (!img) return null;
     var w = img.videoWidth || img.naturalWidth || img.width, h = img.videoHeight || img.naturalHeight || img.height;
-    var needW = MNRender.W, needH = isReel() ? MNRender.H_REEL : (isCollage() ? MNRender.H * 0.55 : MNRender.H); // en collage cada foto ocupa un recuadro
+    var needW = MNRender.W, needH = isCollage() ? MNRender.heightOf(st) * 0.55 : MNRender.heightOf(st); // en collage cada foto ocupa un recuadro
     var k = Math.max(needW / w, needH / h); // cuánto hay que agrandarla para cubrir
     return { w: w, h: h, level: k <= 1.05 ? 'alta' : (k <= 1.6 ? 'media' : 'baja') };
   }
@@ -645,7 +657,7 @@
     current = it;
     clearVideo(); media = []; lastExport = null; ver++; $('#q-badge').classList.add('hidden');
     st = { page: st ? st.page : 'morfosis', format: st ? st.format : 'post', bw: st ? st.bw : '',
-      reelSecs: st ? st.reelSecs || 30 : 30, fx: st ? st.fx || '' : '', collage: st ? st.collage || '3' : '3', frame: st ? st.frame !== false : true,
+      reelSecs: st ? st.reelSecs || 30 : 30, fx: st ? st.fx || '' : '', collage: st ? st.collage || '3' : '3', frame: st ? st.frame !== false : true, colRatio: st ? st.colRatio || '' : '',
       name: it.name || '', headline: it.headline || '', pos: {} };
     $('#f-name').value = st.name; $('#f-head').value = st.headline; $('#f-cap').value = it.caption || '';
     $('#orig').textContent = it.translated ? '' : 'Esta noticia viene en inglés. Escribe el titular y el caption en español, o pídeselos a Claude.';

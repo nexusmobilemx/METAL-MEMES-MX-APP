@@ -167,3 +167,4 @@ h3 { font-family: "Oswald"; color: var(--g); font-size: 16px; letter-spacing: .6
 /* v2.2: collage */
 .seg.lock button[data-page="morfosis"] { opacity: .35; }
 .chip.frame { margin-left: auto; border-color: #fff; }
+.seg.fmt button { font-size: 13px; padding: 8px 2px; }

@@ -1,6 +1,6 @@
 # MMMX News (versión web)
 
-App para crear los posts, Reels y collages de **Metal Morfosis** y **Metal Memes MX**, ahora también en el navegador (iPhone, Android o computadora). Es la misma app que la versión de Android 2.3.
+App para crear los posts, Reels y collages de **Metal Morfosis** y **Metal Memes MX**, ahora también en el navegador (iPhone, Android o computadora). Es la misma app que la versión de Android 2.4.
 
 ## Abrirla en el iPhone
 1. Abre la página de GitHub Pages de este repositorio en Safari.

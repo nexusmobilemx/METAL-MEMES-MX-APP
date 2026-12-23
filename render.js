@@ -198,7 +198,7 @@
 
   function renderMorfosis(ctx, st, assets, cfg, H, oy, reel, a, pos) {
     drawBackground(ctx, assets, 0, 0, W, H, pos.photo, a, st.bw);
-    var x0 = (reel ? 80 : 108) + pos.title.dx, bottom = (reel ? 1385 : 1100) + pos.title.dy, tk = pos.title.s || 1;
+    var x0 = (reel ? 80 : 108) + pos.title.dx, bottom = (reel ? 1385 : 1100 + oy) + pos.title.dy, tk = pos.title.s || 1;
     // Medir dónde empieza el título (etiqueta verde) para que el degradado termine ahí.
     var mh = fit(ctx, upper(st.headline || 'Escribe el titular'), 'Bebas Neue', 78, 50, 700, 4);
     var mt = fit(ctx, upper(st.name || 'Nombre'), 'Anton', 60, 36, 760, 1);
@@ -246,8 +246,8 @@
 
     // Logo: en el post, como el ejemplo; en Reels, arriba a la izquierda (fuera de la zona del caption). Se puede mover.
     titleRect.logo = reel ? placeLogo(ctx, assets.logoMorfosis, 70, 290, 300, 150, logoMorfosisFallback, pos.logo)
-      : placeLogo(ctx, assets.logoMorfosis, 120, 1220, 313, 157, logoMorfosisFallback, pos.logo);
-    var cx = reel ? 840 : 925, tx = reel ? 760 : 838; var cyB = reel ? 1448 : 1320, tyB = reel ? 1466 : 1348;
+      : placeLogo(ctx, assets.logoMorfosis, 120, 1220 + oy, 313, 157, logoMorfosisFallback, pos.logo);
+    var cx = reel ? 840 : 925, tx = reel ? 760 : 838; var cyB = reel ? 1448 : 1320 + oy, tyB = reel ? 1466 : 1348 + oy;
     ctx.fillStyle = '#fff'; ctx.font = '47px "Oswald"'; ctx.textAlign = 'right';
     skewText(ctx, upper(cfg.morfosisCta || 'Sigue leyendo'), tx, tyB);
     ctx.textAlign = 'left';
@@ -392,7 +392,10 @@
 
   function newPos() { return { photo: { x: 0, y: 0, s: 1 }, title: { dx: 0, dy: 0, s: 1 }, logo: { dx: 0, dy: 0, s: 1 } }; }
   // Clave de posiciones según página y formato (post y Reel se acomodan por separado).
-  function posKey(st) { return st.format === 'collage' ? 'collage' : (st.format === 'reel' ? 'reel_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis'); }
+  // Alto del lienzo: Reel 9:16, post 4:5 (1080x1350) o 3:4 (1080x1440); el collage puede ser 3:4 o 4:5.
+  var H_45 = 1350;
+  function heightOf(st) { return st.format === 'reel' ? H_REEL : (st.format === 'post45' || (st.format === 'collage' && st.colRatio === '45')) ? H_45 : H_POST; }
+  function posKey(st) { return st.format === 'collage' ? 'collage' + (st.colRatio === '45' ? '45' : '') : st.format === 'post45' ? 'p45_' + (st.page === 'memes' ? 'memes' : 'morfosis') : (st.format === 'reel' ? 'reel_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis'); }
 
   /* Animación del Reel en el segundo t: el nombre aparece, el titular se escribe y luego todo flota. */
   // El flotado se repite exactamente cada LOOP segundos (así el video puede repetir un ciclo ya creado).
@@ -417,7 +420,7 @@
   }
 
   function render(ctx, st, assets, cfg, a) {
-    var reel = st.format === 'reel', H = reel ? H_REEL : H_POST, oy = reel ? REEL_OY : 0;
+    var reel = st.format === 'reel', H = heightOf(st), oy = reel ? REEL_OY : (H === H_45 ? H_45 - H_POST : 0); // 4:5 sube todo 90 px
     var key = posKey(st);
     if (!st.pos[key]) st.pos[key] = newPos();
     if (!st.pos[key].logo) st.pos[key].logo = { dx: 0, dy: 0, s: 1 };
@@ -538,7 +541,7 @@
     }
   }
 
-  var api = { W: W, H: H_POST, H_REEL: H_REEL, render: render, newPos: newPos, posKey: posKey, anim: anim, thumb: thumb, effect: effect, FX: FX,
+  var api = { W: W, H: H_POST, H_REEL: H_REEL, H_45: H_45, heightOf: heightOf, render: render, newPos: newPos, posKey: posKey, anim: anim, thumb: thumb, effect: effect, FX: FX,
     FILTERS: FILTERS, COLLAGES: COLLAGES, collageSlots: collageSlots, LOOP: LOOP, loopStart: loopStart, makeCanvas: typeof document !== 'undefined' ? function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; } : null };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MNRender = api;
 })(this);

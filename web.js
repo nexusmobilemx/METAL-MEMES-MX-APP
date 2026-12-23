@@ -9,7 +9,7 @@
   var SUPA = 'https://igcwckojutmsamilsxsg.supabase.co';
   var KEY = 'sb_publishable_zculqofLqipRFoVu_T2URQ_KDGp7k-O';
   var PROXY = SUPA + '/functions/v1/mmmx-proxy';
-  var VERSION = '2.3 web';
+  var VERSION = '2.4 web';
 
   function cb(id, ok, payload, meta) { setTimeout(function () { window.__nativeCb(id, ok, payload, meta || ''); }, 0); }
   function sameSupa(url) { return url.indexOf(SUPA + '/') === 0; }
