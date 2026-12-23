@@ -19,7 +19,6 @@
       ['Metal Storm', 'https://metalstorm.net/rss/news.xml'],
       ['MetalSucks', 'https://www.metalsucks.net/feed/'],
       ['Decibel', 'https://www.decibelmagazine.com/feed/'],
-      ['Rolling Stone en Español', 'https://es.rollingstone.com/etiqueta/metal/feed/'],
       ['MariskalRock', 'https://www.mariskalrock.com/feed/'],
       ['WARP.la', 'https://warp.la/feed/'],
       ['No Clean Singing', 'https://www.nocleansinging.com/feed/'],
@@ -57,6 +56,7 @@
     if ((c.feedsV || 0) < 24 && Array.isArray(out.feeds)) { // v2.3 y v2.4: fuentes nuevas
       var have = {}; out.feeds.forEach(function (f) { have[f[1]] = 1; });
       DEFAULTS.feeds.forEach(function (f) { if (!have[f[1]]) out.feeds.push(f); });
+      out.feeds = out.feeds.filter(function (f) { return f[1] !== 'https://es.rollingstone.com/etiqueta/metal/feed/'; }); // no responde desde la web
       out.feedsV = 24;
     }
     return out;
@@ -286,6 +286,8 @@
     var doc = new DOMParser().parseFromString(xml, 'text/xml');
     var items = Array.prototype.slice.call(doc.getElementsByTagName('item'));
     if (!items.length) items = Array.prototype.slice.call(doc.getElementsByTagName('entry'));
+    // Fuentes en español (su canal dice language es-…): no llevan la marca Inglés.
+    var langEl = doc.getElementsByTagName('language')[0], es = !!(langEl && /^\s*es/i.test(langEl.textContent || ''));
     return items.slice(0, 25).map(function (it) {
       var title = (textOf(it, 'title') || '').replace(/\s+/g, ' ').trim();
       var link = textOf(it, 'link').trim() || firstAttr(it, 'link', 'href') || '';
@@ -298,7 +300,7 @@
         if (m) img = m[1];
       }
       if (img) img = absUrl(img.replace(/&amp;/g, '&'), feedUrl);
-      return { url: link, img: img, name: guessName(title), headline: title, caption: '', source: srcName, date: date, translated: false, orig: title };
+      return { url: link, img: img, name: guessName(title), headline: title, caption: '', source: srcName, date: date, translated: es, orig: title };
     }).filter(function (x) { return x.url && x.headline; });
   }
   function loadLive() {

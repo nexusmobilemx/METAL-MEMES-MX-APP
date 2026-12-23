@@ -21,6 +21,16 @@ function privateHost(h: string): boolean {
   return false;
 }
 
+function sniffImage(b: Uint8Array): string {
+  const s = (i: number, n: number) => String.fromCharCode(...b.slice(i, i + n));
+  if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
+  if (b[0] === 0x89 && s(1, 3) === "PNG") return "image/png";
+  if (s(0, 3) === "GIF") return "image/gif";
+  if (s(0, 4) === "RIFF" && s(8, 4) === "WEBP") return "image/webp";
+  if (s(4, 4) === "ftyp") return s(8, 4).startsWith("avi") ? "image/avif" : "image/heic";
+  return "";
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get("origin") || "";
   const h = cors(origin);
@@ -48,13 +58,20 @@ Deno.serve(async (req: Request) => {
   } catch (e) {
     return new Response("no respondió: " + (e as Error).message, { status: 502, headers: h });
   }
-  const ct = (r.headers.get("content-type") || "").toLowerCase();
-  const okType = image ? ct.startsWith("image/") : /^(text\/|application\/(rss|atom|xml|xhtml|rdf))/.test(ct) || ct === "";
-  if (!okType) return new Response("tipo no permitido: " + ct, { status: 415, headers: h });
+  let ct = (r.headers.get("content-type") || "").toLowerCase();
+  // Imágenes: algunos sitios las mandan sin tipo o como "octet-stream"; se revisan los primeros bytes.
+  const looseImage = image && (ct === "" || ct.includes("octet-stream") || ct.startsWith("image/"));
+  const okType = image ? looseImage : /^(text\/|application\/(rss|atom|xml|xhtml|rdf))/.test(ct) || ct === "";
+  if (!okType) { console.log("tipo no permitido", ct, target.hostname); return new Response("tipo no permitido: " + ct, { status: 415, headers: h }); }
   const len = Number(r.headers.get("content-length") || "0");
   if (len > MAX) return new Response("archivo muy grande", { status: 413, headers: h });
   const buf = new Uint8Array(await r.arrayBuffer());
   if (buf.byteLength > MAX) return new Response("archivo muy grande", { status: 413, headers: h });
+  if (image) {
+    const sniff = sniffImage(buf);
+    if (!sniff) { console.log("no es imagen", ct, target.hostname, r.status); return new Response("no es una imagen", { status: 415, headers: h }); }
+    ct = sniff;
+  }
   return new Response(buf, {
     status: r.status,
     headers: { ...h, "Content-Type": ct || "text/plain; charset=utf-8", "Cache-Control": "public, max-age=300" },
