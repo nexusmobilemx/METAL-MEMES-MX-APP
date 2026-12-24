@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>MMMX News</title>
-<link rel="stylesheet" href="style.css?v=202612240328">
-<link rel="stylesheet" href="web.css?v=202612240328">
+<link rel="stylesheet" href="style.css?v=202612242013">
+<link rel="stylesheet" href="web.css?v=202612242013">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -55,7 +55,7 @@
         <button class="ctab active" data-ctab="prox">Próximos</button>
         <button class="ctab" data-ctab="cal">Calendario</button>
       </nav>
-      <p class="note conc-info">Los conciertos se cargan solos desde las ligas que mandas.</p>
+      <div class="conc-add-row"><button class="chip" id="b-add-conc">+ Agregar concierto</button><span class="note">Lo que falte lo completa Claude en la mañana.</span></div>
       <div id="conc-msg" class="msg"></div>
       <div id="conc-list" class="list"></div>
       <div id="cal" class="cal hidden">
@@ -85,7 +85,13 @@
         <button data-format="reel">Reel 9:16</button>
         <button data-format="collage">Collage</button>
       </div>
+      <div id="slide-box" class="hidden"><div class="rm-head sub"><span>Slide del carrusel</span></div><div id="slide-row" class="chips-row"></div></div>
       <div class="canvas-wrap"><div id="filters" class="filters"></div><button id="flt-toggle" class="flt-toggle" aria-label="Filtros de blanco y negro">B/N</button><button id="flt-color" class="flt-toggle c2" aria-label="Filtros de color">COLOR</button><canvas id="cv" width="1080" height="1440"></canvas><div id="cv-busy" class="busy hidden">Cargando foto…</div><div id="q-badge" class="q-badge hidden"></div></div>
+      <div id="sel-bar" class="sel-bar">
+        <div class="sel-lbl">EDITANDO</div>
+        <div id="sel-chips" class="chips-row"></div>
+        <div class="chips-row"><button class="chip sm" id="sel-crop">Recortar</button><button class="chip sm" id="sel-center">Centrar</button><button class="chip sm" id="sel-done">Listo</button></div>
+      </div>
       <p class="hint" id="hint">Arrastra el título, el logo o la foto. Con dos dedos cambias su tamaño o el zoom de la foto.</p>
       <div id="reel-media" class="reel-media hidden">
         <div class="rm-head"><span id="rm-title">Fondo del Reel</span><span id="reel-dur" class="note"></span></div>
@@ -105,20 +111,28 @@
         <button class="chip" id="b-photo-search">Buscar imágenes</button>
         <button class="chip" id="b-photo-gallery">Mi galería</button>
         <button class="chip hidden" id="b-video-gallery">Video de galería</button>
-        <button class="chip ghost" id="b-reset">Centrar</button>
+        <button class="chip ghost" id="b-reset">Centrar todo</button>
       </div>
       <input type="file" id="file" accept="image/*" hidden>
       <input type="file" id="file-multi" accept="image/*" multiple hidden>
       <input type="file" id="file-video" accept="video/*" hidden>
       <input type="file" id="file-audio" accept="audio/*" hidden>
       <div id="conc-box" class="hidden">
+        <label class="lbl">Plantilla</label>
+        <div class="chips-row" id="k-style"><button class="chip sm" data-cs="poster">Póster</button><button class="chip sm" data-cs="minimal">Minimalista</button><button class="chip sm" data-cs="clasica">Clásica</button></div>
         <label class="lbl">Banda</label><input id="k-banda" class="inp" maxlength="60">
         <label class="lbl">Gira o subtítulo</label><input id="k-gira" class="inp" maxlength="70">
         <label class="lbl">Sello</label>
         <div class="chips-row" id="k-tag"><button class="chip sm" data-tag="CONCIERTO">CONCIERTO</button><button class="chip sm" data-tag="GIRA">GIRA</button></div>
-        <label class="lbl">Boletos</label><input id="k-boletera" class="inp" maxlength="60">
-        <label class="lbl">Promotor</label><input id="k-promotor" class="inp" maxlength="60">
         <label class="lbl">Fechas</label><div id="k-fechas" class="k-fechas"></div>
+        <button class="chip sm" id="k-add-fecha">+ Agregar fecha</button>
+        <label class="lbl">Texto de boletos</label><input id="k-tkLabel" class="inp" maxlength="40">
+        <label class="lbl">Boletera</label><input id="k-boletera" class="inp" maxlength="60">
+        <div class="chips-row k-logo"><span class="note">Logo:</span><b id="k-tkLogo-name" class="note"></b><button class="chip sm" data-klogo="tk">Cambiar logo</button></div>
+        <label class="lbl">Texto del promotor</label><input id="k-prLabel" class="inp" maxlength="40">
+        <label class="lbl">Promotor</label><input id="k-promotor" class="inp" maxlength="60">
+        <div class="chips-row k-logo"><span class="note">Logo:</span><b id="k-prLogo-name" class="note"></b><button class="chip sm" data-klogo="pr">Cambiar logo</button></div>
+        <input type="file" id="klogo-file" accept="image/png,image/*" hidden>
       </div>
       <label class="lbl" id="lbl-name">Nombre (artista o evento)</label>
       <input id="f-name" class="inp" maxlength="60">
@@ -129,9 +143,12 @@
         <div id="titles-list"></div>
         <button class="chip" id="b-add-title">+ Agregar título</button>
       </div>
-      <label class="lbl">Caption</label>
-      <textarea id="f-cap" class="inp" rows="9"></textarea>
-      <div class="sig"><span>Al final se agrega la firma de la página:</span><pre id="sig-prev"></pre></div>
+      <label class="lbl">Caption (con la firma de la página)</label>
+      <textarea id="f-cap" class="inp" rows="11"></textarea>
+      <div class="row cap-acts">
+        <button class="btn" id="b-copy-cap">Copiar caption</button>
+        <button class="btn mark" id="b-mark">Marcar como publicado</button>
+      </div>
       <div class="row small">
         <button class="chip ghost" id="b-open">Ver nota original</button>
         <button class="chip ghost" id="b-copy-orig">Copiar título original</button>
@@ -139,7 +156,7 @@
       <p id="orig" class="orig"></p>
       <div class="actions">
         <button class="btn" id="b-save">Guardar</button>
-        <button class="btn primary" id="b-share">Compartir a Instagram</button>
+        <button class="btn primary" id="b-share">Compartir</button>
       </div>
       <div style="height:24px"></div>
     </div>
@@ -199,15 +216,56 @@
     </div>
   </section>
 
+  <!-- v2.6 CARGA MANUAL DE CONCIERTOS -->
+  <section id="v-addconc" class="view">
+    <header class="top">
+      <button class="icon" id="ac-back" aria-label="Volver">←</button>
+      <div class="brand">NUEVO CONCIERTO</div>
+    </header>
+    <div class="edit-scroll pad">
+      <p class="note">Llena lo que tengas. Lo demás lo completa Claude en la mañana, sin cambiar lo que escribas.</p>
+      <div class="ac-top">
+        <button id="ac-poster" class="ac-poster"><span>Elegir póster</span></button>
+        <div class="ac-fields">
+          <label class="lbl">Banda *</label><input id="ac-banda" class="inp" maxlength="80">
+          <label class="lbl">Gira o invitados</label><input id="ac-gira" class="inp" maxlength="90" placeholder="Opcional">
+          <label class="lbl">Link de boletos o anuncio</label><input id="ac-link" class="inp" maxlength="300" placeholder="Opcional, ayuda a completar" inputmode="url">
+        </div>
+      </div>
+      <input type="file" id="ac-file" accept="image/*" hidden>
+      <h3>Fechas</h3>
+      <div id="ac-fechas"></div>
+      <button class="chip" id="ac-add-fecha">+ Agregar otra fecha</button>
+      <div class="ac-two">
+        <div><label class="lbl">Boletera</label><input id="ac-boletera" class="inp" maxlength="80" placeholder="Opcional"></div>
+        <div><label class="lbl">Presenta</label><input id="ac-promotor" class="inp" maxlength="80" placeholder="Opcional"></div>
+      </div>
+      <label class="lbl">Precios o notas</label><textarea id="ac-notas" class="inp" rows="3" maxlength="600" placeholder="Opcional"></textarea>
+      <div class="row"><button class="btn primary" id="ac-save">GUARDAR CONCIERTO</button></div>
+      <p id="ac-msg" class="msg"></p>
+      <div style="height:40px"></div>
+    </div>
+  </section>
+
+  <!-- v2.6 RECORTAR FOTO -->
+  <div id="crop" class="crop hidden">
+    <div class="crop-head">RECORTAR FOTO</div>
+    <div class="crop-stage"><canvas id="crop-cv"></canvas></div>
+    <div id="crop-ratios" class="chips-row"></div>
+    <div class="crop-acts"><button class="btn" id="crop-cancel">Cancelar</button><button class="btn" id="crop-orig">Original</button><button class="btn primary" id="crop-apply">Aplicar</button></div>
+    <p class="note">Mueve las esquinas y los lados para quitar partes de la foto. "Original" regresa la foto completa.</p>
+  </div>
+
   <div id="toast" class="toast"></div>
   <div id="exp" class="exp hidden"><div class="exp-box"><b id="exp-pct">0%</b><span id="exp-txt">Creando el Reel</span><div class="exp-bar"><i id="exp-bar"></i></div><small id="exp-sub"></small><button id="exp-cancel" class="sheet-btn">Cancelar</button></div></div>
   <div id="fpick" class="sheet hidden"><div class="sheet-box"><div class="sheet-title">Tipografía del título</div><div id="fpick-list" class="fpick-list"></div><button id="fpick-cancel" class="sheet-btn">Cancelar</button></div></div>
   <div id="sheet" class="sheet hidden"><div class="sheet-box"><div id="sheet-title" class="sheet-title"></div><div id="sheet-acts" class="sheet-acts"></div><button id="sheet-cancel" class="sheet-btn">Cancelar</button></div></div>
 </div>
-<script src="logos.js?v=202612240328"></script>
-<script src="fonts-user.js?v=202612240328"></script>
-<script src="render.js?v=202612240328"></script>
-<script src="web.js?v=202612240328"></script>
-<script src="app.js?v=202612240328"></script>
+<script src="logos.js?v=202612242013"></script>
+<script src="fonts-user.js?v=202612242013"></script>
+<script src="creditos.js?v=202612242013"></script>
+<script src="render.js?v=202612242013"></script>
+<script src="web.js?v=202612242013"></script>
+<script src="app.js?v=202612242013"></script>
 </body>
 </html>

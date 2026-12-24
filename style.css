@@ -218,3 +218,47 @@ h3 { font-family: "Oswald"; color: var(--g); font-size: 16px; letter-spacing: .6
 .fpick-list button.on { border-color: var(--g); }
 .fpick-list button small { font-family: "Oswald"; font-size: 11px; color: var(--t2); margin-left: 8px; }
 .fpick-list .sec { font-family: "Oswald"; color: var(--g); font-size: 12px; letter-spacing: .5px; margin: 4px 2px 0; }
+
+/* ---------- v2.6 ---------- */
+.sel-bar { margin: 8px 0 2px; display: flex; flex-direction: column; gap: 6px; }
+.sel-lbl { font-family: "Anton"; color: var(--t); font-size: 15px; letter-spacing: .5px; }
+.chip.sel-photo.on, .chip.sel-slot.on { background: var(--g); border-color: var(--g); color: #000; }
+.chip.sel-title.on, .chip.sel-t.on { background: #ff2bd6; border-color: #ff2bd6; color: #000; }
+.chip.sel-logo.on { background: #29d3ff; border-color: #29d3ff; color: #000; }
+.chip.sel-tk.on, .chip.sel-pr.on { background: #ffd400; border-color: #ffd400; color: #000; }
+.crop { position: fixed; inset: 0; z-index: 60; background: #050505; display: flex; flex-direction: column; padding: calc(12px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom)); gap: 10px; }
+.crop.hidden { display: none; }
+.crop-head { font-family: "Anton"; font-size: 22px; color: var(--t); letter-spacing: .5px; }
+.crop-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.crop-stage canvas { touch-action: none; }
+.crop-acts { display: flex; gap: 8px; }
+.sheet-btn i { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 10px; font-style: normal; font-family: "Anton"; font-size: 13px; color: #fff; margin-right: 12px; vertical-align: middle; }
+.sheet-btn span { vertical-align: middle; }
+.sheet-btn.app-ig, .sheet-btn.app-fb, .sheet-btn.app-meta { text-align: left; display: flex; align-items: center; }
+.sheet-btn.app-ig i { background: linear-gradient(135deg, #feda75, #d62976 55%, #4f5bd5); }
+.sheet-btn.app-fb i { background: #1877F2; }
+.sheet-btn.app-meta i { background: linear-gradient(135deg, #0866FF, #0a3d91); font-size: 11px; }
+.sheet-btn.app-more { background: #000; color: var(--g); border: 1px solid var(--g); }
+.cap-acts { gap: 8px; margin-top: 8px; }
+.btn.mark { background: #000; color: var(--g); border-color: var(--g); }
+.btn.mark.on { background: var(--g); color: #000; }
+.k-fechas { padding: 6px; }
+.k-fecha { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-bottom: 8px; }
+.k-fecha input[data-kf="lugar"] { grid-column: 1 / 3; }
+.k-fecha .inp { padding: 8px 10px; font-size: 14px; }
+.k-logo { align-items: center; margin-top: 6px; }
+.conc-add-row { display: flex; align-items: center; gap: 10px; padding: 0 14px; margin: 2px 0 8px; flex-wrap: wrap; }
+.conc-add-row .chip { border-color: var(--g); color: var(--g); background: #000; }
+.ccard .cbtns { display: flex; gap: 6px; flex-wrap: wrap; }
+.ccard .promo.alt { background: #000; color: var(--g); border: 1px solid var(--g); }
+.ccard .manual { display: inline-block; margin-top: 4px; color: #f5b400; border: 1px solid #f5b400; border-radius: 999px; font-size: 11px; padding: 1px 8px; font-family: "Oswald"; }
+.ac-top { display: flex; gap: 12px; align-items: flex-start; }
+.ac-poster { flex: 0 0 120px; height: 160px; border: 2px dashed var(--g); border-radius: 12px; background: var(--s1); color: var(--g); font-family: "Oswald"; font-size: 14px; position: relative; overflow: hidden; padding: 0; margin-top: 16px; }
+.ac-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ac-poster span { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.7); padding: 6px 2px; }
+.ac-fields { flex: 1; min-width: 0; }
+.ac-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ac-fecha { background: var(--s1); border-radius: 12px; padding: 4px 10px 10px; margin-bottom: 8px; }
+.ac-fecha .inp[data-f="lugar"] { margin-top: 8px; }
+.ac-fecha .ac-rm { margin-top: 8px; }
+#slide-box { margin: 6px 0; }

@@ -417,7 +417,7 @@
   var DOW = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
   function parseDay(f) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(f || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
   function dateBits(d) {
-    var dt = parseDay(d.fecha), hr = d.puertas ? 'Puertas ' + d.puertas + ' h' : d.hora ? d.hora + ' h' : '';
+    var dt = parseDay(d.fecha), hr = ''; // v2.6: sin horario de puertas (César)
     return { day: dt ? String(dt.getDate()) : '?', mon: dt ? MES[dt.getMonth()] : '', monLong: dt ? MES_L[dt.getMonth()] : '', dow: dt ? DOW[dt.getDay()] : '',
       city: upper(d.ciudad || ''), venue: d.lugar || '', hour: hr };
   }
@@ -437,7 +437,9 @@
     var c = st.concert || {}, f = (c.fechas || []).filter(function (x) { return x && (x.fecha || x.ciudad); });
     if (!f.length) f = [{ fecha: '', ciudad: 'Ciudad', lugar: 'Lugar' }];
     return { band: upper(c.banda || 'Nombre de la banda'), sub: upper(c.gira || ''), tag: upper(c.tag || (f.length > 1 ? 'GIRA' : 'CONCIERTO')),
-      tickets: upper(c.boletera || ''), promo: upper(c.promotor || ''), dates: f.slice(0, st.page === 'memes' ? 6 : 5).map(dateBits) };
+      tickets: upper(c.boletera || ''), promo: upper(c.promotor || ''), dates: f.slice(0, st.page === 'memes' ? 6 : 5).map(dateBits),
+      tkLabel: c.tkLabel != null ? upper(c.tkLabel) : 'BOLETOS DISPONIBLES EN', prLabel: c.prLabel != null ? upper(c.prLabel) : 'PRESENTADO POR',
+      tkImg: c.tkLogo === 'none' ? null : st.assetsTk || null, prImg: c.prLogo === 'none' ? null : st.assetsPr || null };
   }
 
   function renderConcertMorfosis(ctx, st, assets, H, reel, a, pos) {
@@ -445,6 +447,7 @@
     var sk = function (t, x, y) { ctx.save(); ctx.translate(x, y); ctx.transform(1, 0, SK, 1, 0, 0); ctx.fillText(t, 0, 0); ctx.restore(); };
     drawBackground(ctx, assets, 0, 0, W, H, pos.photo, a, st.bw);
     var top = reel ? 270 : 60, bottom = reel ? H - 420 : H - 60, right = reel ? W - 170 : W - 64, L = 64;
+    var credBottom = bottom; if (hasCred(o)) bottom -= 170;
     var blockH = o.dates.length > 1 ? 560 + o.dates.length * 92 : 760;
     concertShade(ctx, H, bottom - blockH - 120);
     var logo = placeLogo(ctx, assets.logoMorfosis, L - 10, top - 20, 250, 125, logoMorfosisFallback, pos.logo);
@@ -456,14 +459,6 @@
     var k = pos.title.s || 1, ax = L + pos.title.dx, ay = bottom + pos.title.dy;
     beginBlock(ctx, L, bottom, 1, a); ctx.translate(pos.title.dx, pos.title.dy); ctx.translate(L, bottom); ctx.scale(k, k); ctx.translate(-L, -bottom);
     var y = bottom;
-    if (o.tickets || o.promo) {
-      var sh = o.promo && o.tickets ? 112 : 78;
-      ctx.fillStyle = C; ctx.fillRect(L, y - sh, right - L, sh);
-      ctx.fillStyle = '#000';
-      if (o.tickets) { shrink(ctx, 'BOLETOS: ' + o.tickets, 'Anton', 44, 26, right - L - 60); sk('BOLETOS: ' + o.tickets, L + 26, y - sh + 56); }
-      if (o.promo) { shrink(ctx, 'PRESENTA: ' + o.promo, 'Oswald', 30, 20, right - L - 56); ctx.fillText('PRESENTA: ' + o.promo, L + 28, o.tickets ? y - 18 : y - 26); }
-      y -= sh + 34;
-    }
     if (o.dates.length > 1) {
       for (var i = o.dates.length - 1; i >= 0; i--) {
         var d = o.dates[i], rowH = 78;
@@ -503,6 +498,8 @@
     var rect = scaleRect({ x: L - 10, y: topY, w: right - L + 20, h: bottom - topY }, L, bottom, k, a);
     rect.x += pos.title.dx; rect.y += pos.title.dy;
     rect.logo = logo; rect.photo = lastPhoto;
+    var crm = drawCredits(ctx, o, pos, { x: L, y: credBottom - 140, align: 'left' }, { x: L + 400, y: credBottom - 140, align: 'left' }, { look: 'morf', fs: 24, area: 11000, maxH: 84, maxW: 230 });
+    rect.tk = crm.tk; rect.pr = crm.pr;
     return rect;
   }
 
@@ -510,6 +507,7 @@
     var o = concertData(st);
     drawBackground(ctx, assets, 0, 0, W, H, pos.photo, a, st.bw);
     var top = reel ? 270 : 50, bottom = reel ? H - 420 : H - 56, cx = reel ? (W - 150) / 2 : W / 2;
+    var credBottom = bottom; if (hasCred(o)) bottom -= 175;
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(0, 0, W, H);
     concertShade(ctx, H, H * 0.38);
     var logo = placeLogo(ctx, assets.logoMemes, cx - 95, top, 190, 190, logoMemesFallback, pos.logo);
@@ -518,12 +516,6 @@
     var k = pos.title.s || 1;
     beginBlock(ctx, cx, bottom, 1, a); ctx.translate(pos.title.dx, pos.title.dy); ctx.translate(cx, bottom); ctx.scale(k, k); ctx.translate(-cx, -bottom);
     var y = bottom, maxW = reel ? W - 230 : W - 100;
-    if (o.tickets || o.promo) {
-      var line = (o.tickets ? 'BOLETOS: ' + o.tickets : '') + (o.tickets && o.promo ? '   ·   ' : '') + (o.promo ? 'PRESENTA: ' + o.promo : '');
-      ctx.fillStyle = '#fff'; ctx.fillRect(-400, y - 96, W + 800, 96);
-      ctx.fillStyle = RED; shrink(ctx, line, 'Anton', 40, 22, maxW); ctx.fillText(line, cx, y - 34);
-      y -= 96 + 36;
-    }
     if (o.dates.length > 1) {
       for (var i = o.dates.length - 1; i >= 0; i--) {
         var d = o.dates[i], left = d.day + ' ' + d.mon, rt = d.city;
@@ -562,6 +554,9 @@
     var rect = scaleRect({ x: cx - maxW / 2, y: topY, w: maxW, h: bottom - topY }, cx, bottom, k, a);
     rect.x += pos.title.dx; rect.y += pos.title.dy;
     rect.logo = logo; rect.photo = lastPhoto;
+    var both = (o.tickets || o.tkImg) && (o.promo || o.prImg);
+    var crx = drawCredits(ctx, o, pos, { x: both ? cx - 210 : cx, y: credBottom - 150, align: 'center' }, { x: both ? cx + 210 : cx, y: credBottom - 150, align: 'center' }, { look: 'memes', fs: 24, area: 12000, maxH: 90, maxW: 240 });
+    rect.tk = crx.tk; rect.pr = crx.pr;
     return rect;
   }
 
@@ -628,12 +623,277 @@
     return { x: -9999, y: -9999, w: 0, h: 0, logo: logo, month: true };
   }
 
+  /* ---------- v2.6 Créditos: "BOLETOS DISPONIBLES EN" y "PRESENTADO POR" con el logo de cada uno ----------
+     Cada crédito es un elemento propio (pos.tk y pos.pr): se elige con un toque, se mueve y cambia de tamaño.
+     Los logos se igualan por área (no por alto), así uno ancho como TIXR no se ve más grande. */
+  var PAPER = '#f4efe6';
+  function tornRect(ctx, x, y, w, h, seed, amp) {
+    var r = rng(seed); ctx.beginPath(); ctx.moveTo(x, y + (r() - .5) * amp);
+    for (var xx = x; xx < x + w; xx += 10 + r() * 18) ctx.lineTo(xx, y + (r() - .5) * amp);
+    ctx.lineTo(x + w, y + (r() - .5) * amp); ctx.lineTo(x + w, y + h + (r() - .5) * amp);
+    for (var x2 = x + w; x2 > x; x2 -= 10 + r() * 18) ctx.lineTo(x2, y + h + (r() - .5) * amp);
+    ctx.lineTo(x, y + h + (r() - .5) * amp); ctx.closePath();
+  }
+  function dotsIn(ctx, x, y, w, h, color, step, rad) {
+    ctx.fillStyle = color;
+    for (var yy = y, row = 0; yy < y + h; yy += step, row++) for (var xx = x + (row % 2) * step / 2; xx < x + w; xx += step) { ctx.beginPath(); ctx.arc(xx, yy, rad, 0, 7); ctx.fill(); }
+  }
+  function credSize(img, area, maxH, maxW) {
+    var d = dims(img); if (!d.w || !d.h) return null;
+    var r = d.w / d.h, lw = Math.sqrt(area * r), lh = lw / r;
+    if (lh > maxH) { lh = maxH; lw = lh * r; } if (lw > maxW) { lw = maxW; lh = lw / r; }
+    return { w: lw, h: lh };
+  }
+  function shortCity(c) { var u = upper(c || '').trim(); return /^CIUDAD DE M[EÉ]XICO$/.test(u) ? 'CDMX' : u; }
+  // o: { label, name, img, x, y, align: 'left'|'center', look: 'memes'|'morf'|'w'|'g', fs, area, maxH, maxW }; (x, y) = arriba de la etiqueta
+  function drawCredit(ctx, o, p) {
+    if (!o.label && !o.name && !o.img) return null;
+    p = p || { dx: 0, dy: 0, s: 1 };
+    ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = o.fs + 'px "Anton"'; var tw = o.label ? ctx.measureText(o.label).width : 0;
+    var sz = o.img ? credSize(o.img, o.area, o.maxH, o.maxW) : null, nfs = Math.round(o.maxH * 0.5), nw = 0;
+    if (!sz && o.name) { ctx.font = nfs + 'px "Anton"'; nw = Math.min(ctx.measureText(o.name).width, o.maxW * 1.4); }
+    var gap = o.label ? 14 : 0, lh = o.label ? o.fs * 1.1 : 0, bw = Math.max(tw + (o.look === 'memes' || o.look === 'morf' ? 16 : 0), sz ? sz.w : nw, 10), bh = lh + gap + (sz ? sz.h : o.name ? nfs * 1.15 : 0);
+    var bx = o.align === 'center' ? o.x - bw / 2 : o.x, by = o.y, k = p.s || 1;
+    var cx = bx + bw / 2 + (p.dx || 0), cy = by + bh / 2 + (p.dy || 0);
+    ctx.translate(cx, cy); ctx.scale(k, k); ctx.translate(-bw / 2, -bh / 2);
+    if (o.label) {
+      var lx = o.align === 'center' ? (bw - tw) / 2 : (o.look === 'memes' || o.look === 'morf' ? 8 : 0), base = o.fs * 0.9;
+      ctx.font = o.fs + 'px "Anton"';
+      if (o.look === 'memes') { ctx.save(); ctx.translate(lx, base); ctx.rotate(-0.03); ctx.fillStyle = PAPER; tornRect(ctx, -8, -o.fs * 0.92, tw + 16, o.fs * 1.28, 7, 4); ctx.fill(); ctx.fillStyle = RED; ctx.fillText(o.label, 0, 0); ctx.restore(); }
+      else if (o.look === 'morf') { ctx.save(); ctx.translate(lx, base); ctx.fillStyle = GREEN; ctx.fillRect(-10, -o.fs, tw + 20, o.fs * 1.36); ctx.fillStyle = '#000'; ctx.transform(1, 0, SKEW, 1, 0, 0); ctx.fillText(o.label, 0, 0); ctx.restore(); }
+      else { ctx.fillStyle = o.look === 'g' ? GREEN : '#fff'; ctx.fillText(o.label, lx, base); }
+    }
+    var iy = lh + gap;
+    if (sz) ctx.drawImage(o.img, o.align === 'center' ? (bw - sz.w) / 2 : 0, iy, sz.w, sz.h);
+    else if (o.name) { ctx.fillStyle = '#fff'; ctx.font = nfs + 'px "Anton"'; var nx = o.align === 'center' ? (bw - nw) / 2 : 0; ctx.fillText(o.name, nx, iy + nfs * 0.92, o.maxW * 1.4); }
+    ctx.restore();
+    return { x: cx - bw * k / 2, y: cy - bh * k / 2, w: bw * k, h: bh * k };
+  }
+  function hasCred(o) { return !!(o.tickets || o.promo || o.tkImg || o.prImg); }
+  function credPos(pos, key) { if (!pos[key]) pos[key] = { dx: 0, dy: 0, s: 1 }; return pos[key]; }
+  // Dibuja los dos créditos; tk y pr = { x, y, align }; base = { look, fs, area, maxH, maxW }.
+  function drawCredits(ctx, o, pos, tk, pr, base) {
+    var out = {};
+    if (o.tickets || o.tkImg) out.tk = drawCredit(ctx, { label: o.tkLabel, name: o.tickets, img: o.tkImg, x: tk.x, y: tk.y, align: tk.align, look: base.look, fs: base.fs, area: base.area, maxH: base.maxH, maxW: base.maxW }, credPos(pos, 'tk'));
+    if (o.promo || o.prImg) out.pr = drawCredit(ctx, { label: o.prLabel, name: o.promo, img: o.prImg, x: pr.x, y: pr.y, align: pr.align, look: base.look, fs: base.fs, area: base.area, maxH: base.maxH, maxW: base.maxW }, credPos(pos, 'pr'));
+    return out;
+  }
+
+  /* ---------- v2.6 Plantillas con el póster oficial completo ----------
+     "Póster" (franja): póster completo; franja rota (Memes, roja) o recta (Morfosis, verde) en la esquina inferior izquierda
+     con fecha y lugar; "Boletos disponibles en" centrado bajo la franja y "Presentado por" a su derecha.
+     "Minimalista": póster completo, y abajo una franja delgada con el logo, la fecha y los créditos. */
+  function wall(ctx, img, H, bw) {
+    ctx.fillStyle = '#0b0b0b'; ctx.fillRect(0, 0, W, H);
+    if (img) {
+      var d = dims(img);
+      if (d.w && d.h) {
+        ctx.save(); var F = filterOf(bw); ctx.filter = 'blur(36px)' + (F ? ' ' + F.f : '');
+        var k = Math.max((W + 120) / d.w, (H + 120) / d.h); ctx.drawImage(img, (W - d.w * k) / 2, (H - d.h * k) / 2, d.w * k, d.h * k);
+        ctx.restore();
+      }
+    }
+    ctx.fillStyle = 'rgba(8,8,8,0.72)'; ctx.fillRect(0, 0, W, H);
+    var r = rng(5); for (var i = 0; i < 2200; i++) { ctx.fillStyle = 'rgba(255,255,255,' + (0.02 + r() * 0.03).toFixed(3) + ')'; ctx.fillRect(r() * W, r() * H, 2, 2); }
+  }
+  // Póster completo dentro de la zona (sin recortar); p = desplazamiento y zoom del usuario.
+  function drawPoster(ctx, img, ax, ay, aw, ah, p, bw, valign) {
+    var base;
+    if (!img) {
+      base = { x: ax + aw * 0.1, y: ay, w: aw * 0.8, h: ah };
+      ctx.fillStyle = '#1b1b1b'; ctx.fillRect(base.x, base.y, base.w, base.h);
+      ctx.fillStyle = '#4a4a4a'; ctx.font = '50px "Oswald"'; ctx.textAlign = 'center'; ctx.fillText('ELIGE EL PÓSTER', ax + aw / 2, ay + ah / 2); ctx.textAlign = 'left';
+      return { base: base, rect: base };
+    }
+    var d = dims(img), s = Math.min(aw / d.w, ah / d.h), pw = d.w * s, ph = d.h * s;
+    base = { x: ax + (aw - pw) / 2, y: valign === 'middle' ? ay + (ah - ph) / 2 : ay, w: pw, h: ph };
+    var k = (p && p.s) || 1, rw = pw * k, rh = ph * k, rx = base.x + (pw - rw) / 2 + ((p && p.x) || 0), ry = base.y + (ph - rh) / 2 + ((p && p.y) || 0);
+    ctx.save(); var F = filterOf(bw); if (F) ctx.filter = F.f;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 30; ctx.drawImage(img, rx, ry, rw, rh);
+    ctx.restore();
+    var rect = { x: rx, y: ry, w: rw, h: rh };
+    if (F) filterOverlay(ctx, F, rx, ry, rw, rh, 0);
+    lastPhoto = rect;
+    return { base: base, rect: rect };
+  }
+  // Texto de fechas en un renglón (para la minimalista): "26 FEB 2027 · CDMX · VELÓDROMO OLÍMPICO" o "7 ABR MONTERREY · 10 ABR CDMX…"
+  function datesLine(o, raw) {
+    if (o.dates.length === 1) { var d = o.dates[0], y = parseDay(raw[0] && raw[0].fecha); return [d.day + ' ' + d.mon + (y ? ' ' + y.getFullYear() : ''), shortCity(d.city), upper(d.venue)].filter(Boolean).join(' · '); }
+    return o.dates.map(function (d) { return d.day + ' ' + d.mon + ' ' + shortCity(d.city); }).join(' · ');
+  }
+  function fitFont(ctx, t, fam, s, maxW, min) { for (; s > (min || 14); s -= 1) { ctx.font = s + 'px "' + fam + '"'; if (ctx.measureText(t).width <= maxW) break; } ctx.font = s + 'px "' + fam + '"'; return s; }
+
+  function renderConcertPoster(ctx, st, assets, H, reel, a, pos) {
+    var o = concertData(st), morf = st.page !== 'memes', raw = concertRaw(st);
+    var top = reel ? 270 : 40, bottom = reel ? H - 420 : H - 40, right = reel ? W - 150 : W;
+    wall(ctx, assets.photo, H, st.bw);
+    var P = drawPoster(ctx, assets.photo, 30, top, right - 60, bottom - top - (reel ? 300 : 360), pos.photo, st.bw, 'top');
+    var pb = P.base, n = o.dates.length;
+    // franja de la esquina (es el "título": se mueve y cambia de tamaño)
+    var bigFs = n > 1 ? 60 : 92, smFs = n > 1 ? 30 : 34, rowH = n > 1 ? 74 : 0;
+    ctx.font = bigFs + 'px "Anton"';
+    var lefts = o.dates.map(function (d) { return d.day + ' ' + d.mon; }), rights = o.dates.map(function (d) { return [shortCity(d.city), upper(d.venue)].filter(Boolean).join(' · '); });
+    var dw0 = Math.max.apply(null, lefts.map(function (t) { return ctx.measureText(t).width; }));
+    ctx.font = smFs + 'px "Anton"';
+    var vw0 = Math.min(Math.max.apply(null, rights.map(function (t) { return ctx.measureText(t).width; })), reel ? 470 : 600);
+    var sw = Math.max(560, 40 + dw0 + 22 + vw0 + 110); if (reel) sw = Math.min(sw, right - 40);
+    var sh = n > 1 ? 70 + n * rowH : 150, rot = morf ? -0.05 : -0.08, ax = 0, ay = pb.y + pb.h - 10;
+    var T = pos.title, k = T.s || 1;
+    ctx.save(); if (a) ctx.translate(a.fx || 0, a.fy || 0);
+    ctx.translate(ax + (T.dx || 0), ay + (T.dy || 0)); ctx.scale(k, k); ctx.rotate(rot);
+    var y0 = -70 - (sh - 150);
+    ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 18;
+    if (morf) { ctx.fillStyle = GREEN; ctx.fillRect(-60, y0, sw, sh - 10); }
+    else { ctx.fillStyle = RED; tornRect(ctx, -60, y0, sw, sh, 9, 18); ctx.fill(); }
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+    if (!morf) { ctx.save(); tornRect(ctx, -60, y0, sw, sh, 9, 18); ctx.clip(); dotsIn(ctx, -60, y0, sw, sh, 'rgba(120,10,8,0.45)', 16, 3.5); ctx.restore(); }
+    var sk = function (t, x, y) { if (!morf) { ctx.fillText(t, x, y); return; } ctx.save(); ctx.translate(x, y); ctx.transform(1, 0, SKEW, 1, 0, 0); ctx.fillText(t, 0, 0); ctx.restore(); };
+    for (var i = 0; i < n; i++) {
+      ctx.save(); ctx.globalAlpha = appear(reel && a, i);
+      var by = n > 1 ? y0 + 40 + (i + 1) * rowH - 14 : 30;
+      ctx.fillStyle = morf ? '#000' : '#fff'; ctx.font = bigFs + 'px "Anton"'; sk(lefts[i], 40, by + (morf && n === 1 ? 2 : 0));
+      ctx.fillStyle = '#000'; fitFont(ctx, rights[i], 'Anton', smFs, vw0, 18); sk(rights[i], 40 + dw0 + 22, by - (n > 1 ? 6 : 8));
+      ctx.restore();
+    }
+    ctx.restore();
+    // rectángulo aproximado de la franja girada (para elegirla con un toque)
+    var corners = [[-60, y0], [sw - 60, y0], [sw - 60, y0 + sh], [-60, y0 + sh]].map(function (c) {
+      var x = c[0] * k, y = c[1] * k, cs = Math.cos(rot), sn = Math.sin(rot);
+      return [ax + (T.dx || 0) + x * cs - y * sn + (a ? a.fx || 0 : 0), ay + (T.dy || 0) + x * sn + y * cs + (a ? a.fy || 0 : 0)];
+    });
+    var xs = corners.map(function (c) { return c[0]; }), ys = corners.map(function (c) { return c[1]; });
+    var rect = { x: Math.max(0, Math.min.apply(null, xs)), y: Math.min.apply(null, ys), w: Math.max.apply(null, xs) - Math.max(0, Math.min.apply(null, xs)), h: Math.max.apply(null, ys) - Math.min.apply(null, ys) };
+    // créditos: boletos centrado bajo la franja; promotor a la derecha de la franja
+    var look = morf ? 'morf' : 'memes', pbot = pb.y + pb.h;
+    var cr = drawCredits(ctx, o, pos, { x: (sw - 60) / 2, y: pbot + 105, align: 'center' }, { x: Math.min(sw - 60 + 50, right - 240), y: pbot - 10, align: 'left' },
+      { look: look, fs: 22, area: 15000, maxH: 100, maxW: 230 });
+    // logo de la página abajo a la derecha
+    var logo = morf ? placeLogo(ctx, assets.logoMorfosis, right - 250, bottom - 110, 210, 105, logoMorfosisFallback, pos.logo)
+      : placeLogo(ctx, assets.logoMemes, right - 160, bottom - 120, 120, 120, logoMemesFallback, pos.logo);
+    rect.logo = logo; rect.photo = P.rect; rect.tk = cr.tk; rect.pr = cr.pr;
+    return rect;
+  }
+
+  function renderConcertMinimal(ctx, st, assets, H, reel, a, pos) {
+    var o = concertData(st), memes = st.page === 'memes', raw = concertRaw(st), C = memes ? RED : GREEN;
+    var top = reel ? 270 : 40, bottom = reel ? H - 420 : H - 40, right = reel ? W - 150 : W, strip = 190;
+    wall(ctx, assets.photo, H, st.bw);
+    var P = drawPoster(ctx, assets.photo, 40, top, right - 80, bottom - top - strip - 30, pos.photo, st.bw, 'middle');
+    var y0 = bottom - strip;
+    if (memes) { ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(0, y0, W, strip); ctx.fillStyle = RED; ctx.fillRect(0, y0, W, 5); }
+    var logo = memes ? placeLogo(ctx, assets.logoMemes, 50, y0 + (strip - 104) / 2 + 2, 104, 104, logoMemesFallback, pos.logo)
+      : placeLogo(ctx, assets.logoMorfosis, 40, y0 + (strip - 90) / 2, 180, 90, logoMorfosisFallback, pos.logo);
+    var lw = memes ? 104 : 180, x = 50 + lw + (memes ? 30 : 30);
+    if (!memes) { ctx.fillStyle = C; ctx.fillRect(x - 4, y0 + 22, 4, strip - 44); x += 22; }
+    var mw = right - x - 40, l1 = datesLine(o, raw), T = pos.title, k = T.s || 1;
+    ctx.save(); if (a) ctx.translate(a.fx || 0, a.fy || 0);
+    ctx.globalAlpha = appear(reel && a, 0);
+    ctx.translate(x + (T.dx || 0), y0 + 56 + (T.dy || 0)); ctx.scale(k, k);
+    ctx.fillStyle = memes ? '#fff' : C; var fs = fitFont(ctx, l1, 'Anton', 40, mw, 18);
+    if (memes) ctx.fillText(l1, 0, 0); else { ctx.save(); ctx.transform(1, 0, SKEW, 1, 0, 0); ctx.fillText(l1, 0, 0); ctx.restore(); }
+    var tw = ctx.measureText(l1).width;
+    ctx.restore();
+    var rect = { x: x + (T.dx || 0) - 6, y: y0 + 56 - fs + (T.dy || 0) - 6, w: tw * k + 12, h: fs * k + 16 };
+    // créditos en renglón: boletos y, a su derecha, promotor
+    var base = { look: memes ? 'w' : 'g', fs: 17, area: 4200, maxH: 56, maxW: 150 };
+    var tkW = 0; if (o.tickets || o.tkImg) { ctx.font = '17px "Anton"'; tkW = Math.max(ctx.measureText(o.tkLabel || '').width, o.tkImg ? (credSize(o.tkImg, 4200, 56, 150) || { w: 0 }).w : 150) + 40; }
+    var cr = drawCredits(ctx, o, pos, { x: x, y: y0 + 78, align: 'left' }, { x: x + tkW, y: y0 + 78, align: 'left' }, base);
+    rect.logo = logo; rect.photo = P.rect; rect.tk = cr.tk; rect.pr = cr.pr;
+    return rect;
+  }
+  function concertRaw(st) { var c = st.concert || {}; return (c.fechas || []).filter(function (x) { return x && (x.fecha || x.ciudad); }); }
+
+  /* ---------- v2.6 Carrusel de 5 slides con el perfil de la banda ----------
+     st.band = { banda, linea, anio, origen_lugar, historia, miembros:[[nombre, rol]], ex_miembros, franja_miembros, discos:[[año, título]],
+     disco_inicio, datos:[...], concierto, concierto_sub }; st.slide = 1..5; la foto de cada slide llega en assets.photo. */
+  function renderBand(ctx, st, assets, H, pos) {
+    var MORF = st.page !== 'memes', C = MORF ? GREEN : RED, L = 80, n = st.slide || 1, D = st.band || {};
+    var wrapL = function (t, maxW) { return wrap(ctx, t, maxW); };
+    // fondo: la foto del slide en B/N (Memes con tinte rojo) y un velo para leer el texto
+    ctx.save(); ctx.filter = 'grayscale(1) contrast(1.3) brightness(0.8)';
+    lastPhoto = drawPhoto(ctx, assets.photo, 0, 0, W, H, pos.photo, 1) || null; ctx.restore();
+    if (!MORF && assets.photo) { ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = '#ff6b5e'; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+    ctx.fillStyle = 'rgba(8,8,8,' + (n === 1 ? 0.25 : 0.62) + ')'; ctx.fillRect(0, 0, W, H);
+    var r = rng(n * 97 + 3); for (var i = 0; i < 2000; i++) { ctx.fillStyle = 'rgba(255,255,255,' + (0.015 + r() * 0.025).toFixed(3) + ')'; ctx.fillRect(r() * W, r() * H, 2, 2); }
+    function label(text, x, y, size, seed, bg, fg) {
+      ctx.save(); ctx.translate(x, y); ctx.font = size + 'px "Anton"'; var w = ctx.measureText(text).width;
+      if (MORF) { var pad = size * 0.3; ctx.fillStyle = GREEN; ctx.fillRect(-pad, -size * 0.9, w + pad * 2, size * 1.15); ctx.fillStyle = '#000'; ctx.transform(1, 0, SKEW, 1, 0, 0); ctx.fillText(text, 0, size * 0.1); }
+      else { ctx.rotate(-0.03); var p2 = size * 0.25, h = size * 1.1; ctx.fillStyle = bg; tornRect(ctx, -p2, -h * 0.8, w + p2 * 2, h, seed, size * 0.07); ctx.fill(); ctx.fillStyle = fg; ctx.fillText(text, 0, size * 0.15); }
+      ctx.restore();
+    }
+    function strip(y, h, seed) {
+      ctx.save(); ctx.translate(W / 2, y); ctx.rotate(-0.025); ctx.fillStyle = C;
+      if (MORF) ctx.fillRect(-W, -h / 2, W * 2, h);
+      else { tornRect(ctx, -W, -h / 2, W * 2, h, seed, 16); ctx.fill(); ctx.save(); tornRect(ctx, -W, -h / 2, W * 2, h, seed, 16); ctx.clip(); dotsIn(ctx, -W, -h / 2, W * 2, h, 'rgba(120,10,8,0.45)', 18, 3.5); ctx.restore(); }
+      ctx.restore();
+    }
+    function textAt(t, x, y, font, color, align) { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align || 'left'; ctx.fillText(t, x, y); ctx.textAlign = 'left'; }
+    var foot = 'DESLIZA PARA CONOCERLA';
+    if (n === 1) {
+      var g = ctx.createLinearGradient(0, 600, 0, H); g.addColorStop(0, 'rgba(8,8,8,0)'); g.addColorStop(0.5, 'rgba(8,8,8,0.85)'); g.addColorStop(1, 'rgba(8,8,8,0.95)'); ctx.fillStyle = g; ctx.fillRect(0, 600, W, H - 600);
+      label('PERFIL', L, 860, 44, 5, C, '#fff');
+      var name = upper(D.banda || 'Nombre de la banda'); ctx.font = '120px "Anton"'; var sz = wrapL(name, W - 2 * L).length > 2 ? 96 : 120; ctx.font = sz + 'px "Anton"';
+      var l2 = wrapL(name, W - 2 * L); ctx.fillStyle = '#fff';
+      l2.forEach(function (l, j) { ctx.save(); ctx.translate(L, 1130 - (l2.length - 1 - j) * sz); if (MORF) ctx.transform(1, 0, SKEW, 1, 0, 0); ctx.fillText(l, 0, 0); ctx.restore(); });
+      textAt(D.linea || '', L, 1200, '36px "Oswald"', 'rgba(255,255,255,0.75)');
+    } else if (n === 2) {
+      label('ORIGEN', L, 580, 50, 9, PAPER, '#000');
+      textAt(String(D.anio || ''), L, 820, '200px "Anton"', C);
+      ctx.font = '54px "Anton"'; fitFont(ctx, upper(D.origen_lugar || ''), 'Anton', 54, W - 2 * L, 30); ctx.fillStyle = '#fff'; ctx.fillText(upper(D.origen_lugar || ''), L, 900);
+      ctx.font = '34px "Oswald"'; ctx.fillStyle = 'rgba(255,255,255,0.8)'; wrapL(D.historia || '', W - 2 * L).slice(0, 7).forEach(function (l, j) { ctx.fillText(l, L, 990 + j * 50); });
+    } else if (n === 3) {
+      label('MIEMBROS', L, 170, 50, 13, PAPER, '#000');
+      textAt('Alineación actual', L, 250, '30px "Oswald"', 'rgba(255,255,255,0.6)');
+      var ms = (D.miembros || []).slice(0, 6);
+      ms.forEach(function (it, j) {
+        var yy = 300 + j * 118; ctx.fillStyle = j % 2 ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.5)'; ctx.fillRect(L, yy, W - 2 * L, 100);
+        ctx.fillStyle = C; ctx.fillRect(L, yy, 8, 100);
+        ctx.fillStyle = '#fff'; fitFont(ctx, String(it[0] || ''), 'Anton', 46, W - 2 * L - 330, 24); ctx.fillText(String(it[0] || ''), L + 34, yy + 62);
+        textAt(String(it[1] || ''), W - L - 28, yy + 60, '30px "Oswald"', 'rgba(255,255,255,0.7)', 'right');
+      });
+      if (D.ex_miembros) { ctx.font = '28px "Oswald"'; ctx.fillStyle = 'rgba(255,255,255,0.6)'; wrapL('Ex integrantes destacados: ' + D.ex_miembros, W - 2 * L).slice(0, 3).forEach(function (l, j) { ctx.fillText(l, L, 300 + ms.length * 118 + 50 + j * 40); }); }
+      if (D.franja_miembros) { strip(1110, 90, 21); ctx.save(); ctx.translate(W / 2, 1110); ctx.rotate(-0.025); ctx.textAlign = 'center'; ctx.fillStyle = MORF ? '#000' : '#fff'; fitFont(ctx, upper(D.franja_miembros), 'Anton', 40, W - 160, 22); ctx.fillText(upper(D.franja_miembros), 0, 14); ctx.restore(); }
+    } else if (n === 4) {
+      label('DISCOGRAFÍA', L, 170, 50, 17, PAPER, '#000');
+      textAt('Álbumes de estudio', L, 250, '30px "Oswald"', 'rgba(255,255,255,0.6)');
+      var al = (D.discos || []).slice(0, 7);
+      al.forEach(function (it, j) {
+        var yy = 330 + j * 110; textAt(String(it[0] || ''), L, yy + 50, '56px "Anton"', C);
+        ctx.fillStyle = '#fff'; fitFont(ctx, upper(it[1] || ''), 'Anton', 40, W - 2 * L - 190, 20); ctx.fillText(upper(it[1] || ''), L + 190, yy + 46);
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(L, yy + 80); ctx.lineTo(W - L, yy + 80); ctx.stroke();
+      });
+      if (D.disco_inicio) textAt('Disco para empezar: ' + D.disco_inicio, L, 330 + al.length * 110 + 40, '28px "Oswald"', 'rgba(255,255,255,0.6)');
+    } else {
+      label('DATOS CURIOSOS', L, 540, 50, 23, PAPER, '#000');
+      (D.datos || []).slice(0, 3).forEach(function (t, j) {
+        var yy = 640 + j * 130; textAt(String(j + 1), L, yy + 10, '50px "Anton"', C);
+        ctx.font = '34px "Oswald"'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; wrapL(t, W - 2 * L - 70).slice(0, 2).forEach(function (l, m) { ctx.fillText(l, L + 70, yy + m * 46); });
+      });
+      if (D.concierto) {
+        strip(1080, 120, 29);
+        ctx.save(); ctx.translate(W / 2, 1080); ctx.rotate(-0.025); ctx.textAlign = 'center'; ctx.fillStyle = MORF ? '#000' : '#fff';
+        fitFont(ctx, upper(D.concierto), 'Anton', 46, W - 160, 24); ctx.fillText(upper(D.concierto), 0, 0);
+        ctx.font = '28px "Oswald"'; ctx.fillText(D.concierto_sub || '', 0, 42); ctx.restore();
+      }
+      foot = MORF ? 'Guarda y comparte · @metalmorfosismx' : 'Guarda y comparte · @metalmemesmx';
+    }
+    // pie: logo, contador y flecha
+    var logo = MORF ? placeLogo(ctx, assets.logoMorfosis, L - 10, H - 150, 160, 80, logoMorfosisFallback, pos.logo)
+      : placeLogo(ctx, assets.logoMemes, L - 6, H - 150, 92, 92, logoMemesFallback, pos.logo);
+    textAt(n === 1 || n === 5 ? foot : '', L + (MORF ? 180 : 110), H - 92, n === 5 ? '30px "Oswald"' : '28px "Oswald"', n === 5 ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.55)');
+    textAt(n + ' / 5', W - L, H - 92, '28px "Oswald"', 'rgba(255,255,255,0.55)', 'right');
+    if (n < 5) { ctx.fillStyle = C; ctx.beginPath(); ctx.moveTo(W - L - 90, H - 112); ctx.lineTo(W - L - 64, H - 100); ctx.lineTo(W - L - 90, H - 88); ctx.closePath(); ctx.fill(); }
+    return { x: -9999, y: -9999, w: 0, h: 0, logo: logo, photo: lastPhoto, band: true };
+  }
+
   function newPos() { return { photo: { x: 0, y: 0, s: 1 }, title: { dx: 0, dy: 0, s: 1 }, logo: { dx: 0, dy: 0, s: 1 } }; }
   // Clave de posiciones según página y formato (post y Reel se acomodan por separado).
   // Alto del lienzo: Reel 9:16, post 4:5 (1080x1350) o 3:4 (1080x1440); el collage puede ser 3:4 o 4:5.
   var H_45 = 1350;
-  function heightOf(st) { return st.format === 'reel' ? H_REEL : (st.format === 'post45' || (st.format === 'collage' && st.colRatio === '45')) ? H_45 : H_POST; }
-  function posKey(st) { if (st.kind === 'concierto' || st.kind === 'mes') return st.kind + '_' + (st.format === 'reel' ? 'reel_' : st.format === 'post45' ? 'p45_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis');
+  function heightOf(st) { if (st.kind === 'banda') return H_POST; return st.format === 'reel' ? H_REEL : (st.format === 'post45' || (st.format === 'collage' && st.colRatio === '45')) ? H_45 : H_POST; }
+  function posKey(st) { if (st.kind === 'banda') return 'banda_s' + (st.slide || 1) + '_' + (st.page === 'memes' ? 'memes' : 'morfosis');
+    if (st.kind === 'concierto' || st.kind === 'mes') return st.kind + '_' + (st.kind === 'concierto' ? (st.cstyle || 'poster') + '_' : '') + (st.format === 'reel' ? 'reel_' : st.format === 'post45' ? 'p45_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis');
     return st.format === 'collage' ? 'collage' + (st.colRatio === '45' ? '45' : '') : st.format === 'post45' ? 'p45_' + (st.page === 'memes' ? 'memes' : 'morfosis') : (st.format === 'reel' ? 'reel_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis'); }
 
   /* Animación del Reel en el segundo t: el nombre aparece, el titular se escribe y luego todo flota. */
@@ -670,7 +930,10 @@
     ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     lastPhoto = null;
     var cp = st.page === 'memes';
-    var rect = st.kind === 'concierto' && st.format !== 'collage' ? (cp ? renderConcertMemes : renderConcertMorfosis)(ctx, st, assets, H, reel, a, st.pos[key])
+    st.assetsTk = assets.credTk || null; st.assetsPr = assets.credPr || null;
+    var cs = st.cstyle || 'poster';
+    var rect = st.kind === 'banda' ? renderBand(ctx, st, assets, H, st.pos[key])
+      : st.kind === 'concierto' && st.format !== 'collage' ? (cs === 'poster' ? renderConcertPoster : cs === 'minimal' ? renderConcertMinimal : cp ? renderConcertMemes : renderConcertMorfosis)(ctx, st, assets, H, reel, a, st.pos[key])
       : st.kind === 'mes' ? (cp ? renderMonthMemes : renderMonthMorfosis)(ctx, st, assets, H, st.pos[key])
       : st.format === 'collage' ? renderCollage(ctx, st, assets, cfg || {}, H, st.pos[key])
       : st.page === 'memes' ? renderMemes(ctx, st, assets, cfg || {}, H, oy, reel, a, st.pos[key])
@@ -783,7 +1046,7 @@
     }
   }
 
-  var api = { setFonts: function (l) { USER_FONTS = l || []; }, fontFamily: fontFamily, dateBits: dateBits, MES_L: MES_L, DOW: DOW, W: W, H: H_POST, H_REEL: H_REEL, H_45: H_45, heightOf: heightOf, render: render, newPos: newPos, posKey: posKey, anim: anim, thumb: thumb, effect: effect, FX: FX,
+  var api = { setFonts: function (l) { USER_FONTS = l || []; }, fontFamily: fontFamily, dateBits: dateBits, shortCity: shortCity, credSize: credSize, MES_L: MES_L, DOW: DOW, W: W, H: H_POST, H_REEL: H_REEL, H_45: H_45, heightOf: heightOf, render: render, newPos: newPos, posKey: posKey, anim: anim, thumb: thumb, effect: effect, FX: FX,
     FILTERS: FILTERS, COLLAGES: COLLAGES, collageSlots: collageSlots, LOOP: LOOP, loopStart: loopStart, makeCanvas: typeof document !== 'undefined' ? function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; } : null };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MNRender = api;
 })(this);

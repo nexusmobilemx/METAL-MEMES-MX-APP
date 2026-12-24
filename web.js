@@ -9,7 +9,7 @@
   var SUPA = 'https://igcwckojutmsamilsxsg.supabase.co';
   var KEY = 'sb_publishable_zculqofLqipRFoVu_T2URQ_KDGp7k-O';
   var PROXY = SUPA + '/functions/v1/mmmx-proxy';
-  var VERSION = '2.5 web';
+  var VERSION = '2.6 web';
 
   function cb(id, ok, payload, meta) { setTimeout(function () { window.__nativeCb(id, ok, payload, meta || ''); }, 0); }
   function sameSupa(url) { return url.indexOf(SUPA + '/') === 0; }
@@ -102,6 +102,26 @@
       return 'ok';
     },
     saveImage: function (b64, name) { shareFile(b64ToBlob(b64, 'image/jpeg'), name); return 'ok'; },
+    // v2.6: en la web no se puede escoger la app; siempre abre la hoja de compartir del teléfono.
+    shareTo: function (b64, caption, name) { copyText(caption); shareFile(b64ToBlob(b64, 'image/jpeg'), name, caption); return 'ok'; },
+    installed: function () { return ''; },
+    isWeb: true,
+    // v2.6: carrusel, varias imágenes juntas.
+    shareImages: function (json, caption, prefix) {
+      var list = JSON.parse(json), files = list.map(function (b, i) { return new File([b64ToBlob(b, 'image/jpeg')], prefix + '-' + (i + 1) + '.jpg', { type: 'image/jpeg' }); });
+      if (caption) copyText(caption);
+      if (navigator.canShare && navigator.canShare({ files: files })) navigator.share({ files: files }).catch(function (e) { if (!e || e.name !== 'AbortError') files.forEach(function (f) { download(f, f.name); }); });
+      else files.forEach(function (f) { download(f, f.name); });
+      return 'ok';
+    },
+    // v2.6: sube el póster de la carga manual a Supabase Storage.
+    httpUpload: function (id, url, headersJson, b64, type) {
+      var h = {}; try { h = JSON.parse(headersJson || '{}'); } catch (e) {}
+      h['Content-Type'] = type;
+      fetch(url, { method: 'POST', headers: h, body: b64ToBlob(b64, type) })
+        .then(function (r) { return r.text().then(function (t) { if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + t.slice(0, 120)); return t; }); })
+        .then(function (t) { cb(id, true, t); }, function (e) { cb(id, false, e.message); });
+    },
 
     /* Audio del Reel (v2.5): la app pasa el audio ya decodificado, el segundo donde empieza y cuánto dura. */
     audioTrack: function (buf, start, dur) { audioJob = buf ? { buf: buf, start: start || 0, dur: dur } : null; return 'ok'; },
@@ -149,6 +169,7 @@
       tapButton('Guardar el Reel', function () { shareFile(b, file); });
       return 'ok';
     },
+    shareVideoTo: function (name, caption) { return window.Android.shareVideo(name, caption); },
     shareVideo: function (name, caption) {
       var b = videos[name]; if (!b) return 'No encontré el video';
       tapButton('Compartir el Reel', function () { copyText(caption); shareFile(b, name, caption); });

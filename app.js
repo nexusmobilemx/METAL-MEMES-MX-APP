@@ -234,7 +234,8 @@
     $('#sheet-title').textContent = title;
     box.innerHTML = '';
     actions.forEach(function (a) {
-      var b = document.createElement('button'); b.className = 'sheet-btn' + (a.primary ? ' primary' : ''); b.textContent = a.label;
+      var b = document.createElement('button'); b.className = 'sheet-btn' + (a.primary ? ' primary' : '') + (a.cls ? ' ' + a.cls : '');
+      if (a.icon) b.innerHTML = '<i>' + esc(a.icon) + '</i><span>' + esc(a.label) + '</span>'; else b.textContent = a.label;
       b.onclick = function () { sh.classList.add('hidden'); a.fn && a.fn(); }; box.appendChild(b);
     });
     $('#sheet-cancel').classList.toggle('hidden', !!noCancel);
@@ -392,20 +393,12 @@
     assets.photo2 = null;
     var m = media[0];
     assets.photo = m ? (m.kind === 'video' ? m.el : m.img) : null;
+    if (st && st.kind === 'banda') assets.photo = bandImg();
     assets.collage = media.filter(function (x) { return x.kind === 'img'; }).map(function (x) { return x.img; });
   }
 
-  // Borde blanco de la foto mientras la mueves o le haces zoom (solo en la vista previa).
-  function photoEdge() {
-    var slot = gesture && (gesture.mode === 'slot' || gesture.mode === 'pinchSlot');
-    var r = slot ? titleRect && titleRect.photos && titleRect.photos[gesture.i] : titleRect && titleRect.photo;
-    if (!r || !gesture || (!slot && gesture.mode !== 'photo' && gesture.mode !== 'pinch')) return;
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.lineWidth = 6; ctx.strokeStyle = slot ? '#8DFF1F' : '#fff'; ctx.setLineDash([]);
-    ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 8;
-    ctx.strokeRect(r.x + 3, r.y + 3, r.w - 6, r.h - 6);
-    ctx.restore();
-  }
+  // v2.6: marco del elemento elegido (antes: borde de la foto mientras se movía).
+  function photoEdge() { selFrame(); renderSelBar(); }
   /* Línea del degradado (solo en la vista previa, no sale al exportar).
      Arriba/abajo marca hasta dónde llega; el círculo se desliza a los lados para la intensidad (10% a 100%). */
   var GX0 = 90, GX1 = 990, GR = 62;
@@ -470,15 +463,9 @@
     } else if (ini) lines.unshift(ini, '');
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
-  function finalCaption() {
-    var sig = buildSig((st.page === 'memes' ? cfg.sigMemes : cfg.sigMorfosis) || '');
-    var base = $('#f-cap').value.trim();
-    return sig ? base + (base ? '\n\n' : '') + sig : base;
-  }
-  function updateSig() {
-    var sig = (st.page === 'memes' ? cfg.sigMemes : cfg.sigMorfosis) || '';
-    $('#sig-prev').textContent = buildSig(sig) || '(sin firma)';
-  }
+  // v2.6: el caption ya trae la firma en el mismo bloque (se puede editar ahí mismo).
+  function finalCaption() { return $('#f-cap').value.trim(); }
+  function updateSig() { applySig(); }
   function setPage(p) {
     if (isCollage() && p !== 'memes') { toast('El collage es de Metal Memes MX'); p = 'memes'; }
     st.page = p;
@@ -489,7 +476,8 @@
 
   function setFormat(f) {
     if (st.kind && f === 'collage') f = 'post';
-    if (st.kind === 'mes' && f === 'reel') f = 'post';
+    if ((st.kind === 'mes' || st.kind === 'banda') && f !== 'post') f = 'post';
+    sel = null; selSig = '';
     st.format = f;
     $$('#seg-format button').forEach(function (b) { b.classList.toggle('on', b.dataset.format === f); });
     var col = f === 'collage';
@@ -508,7 +496,7 @@
     $('#conc-box').classList.toggle('hidden', st.kind !== 'concierto');
     $$('#seg-format button').forEach(function (b) {
       var fm = b.dataset.format;
-      b.classList.toggle('hidden', (kd && fm === 'collage') || (st.kind === 'mes' && fm === 'reel'));
+      b.classList.toggle('hidden', (kd && fm === 'collage') || (st.kind === 'mes' && fm === 'reel') || (st.kind === 'banda' && fm !== 'post'));
     });
     if (col && st.page !== 'memes') setPage('memes');
     if (col) loadTitleFonts();
@@ -516,7 +504,9 @@
     $('#b-photo-gallery').textContent = f === 'reel' || col ? 'Fotos de galería' : 'Mi galería';
     $('#b-video-gallery').classList.toggle('hidden', f !== 'reel');
     $('#b-save').textContent = f === 'reel' ? 'Guardar video' : 'Guardar';
-    $('#b-share').textContent = f === 'reel' ? 'Compartir Reel' : 'Compartir a Instagram';
+    $('#b-share').textContent = 'Compartir';
+    $('#slide-box').classList.toggle('hidden', st.kind !== 'banda'); if (st.kind === 'banda') renderSlides();
+    $('#b-save').textContent = st.kind === 'banda' ? 'Guardar las 5' : f === 'reel' ? 'Guardar video' : 'Guardar';
     $('#hint').textContent = col
       ? 'Arrastra cada foto dentro de su recuadro; con dos dedos le haces zoom. El título y el logo se mueven y cambian de tamaño.'
       : (f === 'reel' ? 'La vista previa se repite como quedará el Reel. Arrastra el título, el logo o la foto; con dos dedos cambias tamaño o zoom.'
@@ -524,6 +514,11 @@
         ' La línea verde marca hasta dónde llega el degradado: súbela o bájala, y desliza el círculo a los lados para la intensidad. Toca dos veces el círculo para regresarlo como estaba.';
     if (st.kind === 'concierto') $('#hint').textContent = f === 'reel' ? 'La vista previa se repite como quedará el Reel: las fechas salen una por una. Arrastra el bloque de texto, el logo o la foto; con dos dedos cambias tamaño o zoom.'
       : 'Arrastra el bloque de texto, el logo o la foto. Con dos dedos cambias su tamaño o el zoom de la foto.';
+    if (st.kind === 'concierto' || f !== 'collage') $('#hint').textContent = (f === 'reel' ? 'La vista previa se repite como quedará el Reel. ' : '') +
+      'Toca un elemento (o su botón en EDITANDO) para elegirlo: queda con marco y solo él se mueve y cambia de tamaño con dos dedos. Toca Listo para soltarlo.' +
+      (st.kind ? '' : ' La línea verde marca hasta dónde llega el degradado: súbela o bájala, y desliza el círculo a los lados para la intensidad.');
+    if (f === 'collage') $('#hint').textContent = 'Toca una foto, el título o el logo para elegirlo; solo el elegido se mueve y cambia de tamaño. Recortar quita partes de la foto elegida.';
+    if (st.kind === 'banda') $('#hint').textContent = 'Carrusel de 5 slides. Elige el slide arriba; cada uno puede llevar su foto (Mi galería o Buscar imágenes). La foto y el logo se eligen con un toque.';
     if (st.kind === 'mes') $('#hint').textContent = 'Calendario del mes. El logo se mueve y cambia de tamaño. Para cambiar los conciertos, regresa y elige otro mes.';
     renderMediaStrip(); showQuality(); markAudio();
     ver++;
@@ -607,7 +602,7 @@
     return { w: w, h: h, level: k <= 1.05 ? 'alta' : (k <= 1.6 ? 'media' : 'baja') };
   }
   function showQuality() {
-    var el = $('#q-badge'), m = media[0], q = m ? qualityOf(m.kind === 'video' ? m.el : m.img) : null;
+    var el = $('#q-badge'), m = isKind('banda') ? st.slideMedia[(st.slide || 1) - 1] : media[0], q = m ? qualityOf(m.kind === 'video' ? m.el : m.img) : null;
     if (!q) { el.classList.add('hidden'); return; }
     el.className = 'q-badge q-' + q.level;
     el.textContent = 'Calidad ' + q.level + ' · ' + q.w + '×' + q.h;
@@ -621,6 +616,11 @@
   // En post la imagen reemplaza el fondo; en Reel se agrega a la lista (hasta 8 fotos).
   function addImage(im) {
     var q = qualityOf(im);
+    if (isKind('banda')) { // v2.6: cada slide del carrusel lleva su foto
+      st.slideMedia[(st.slide || 1) - 1] = { kind: 'img', img: im }; posNow().photo = { x: 0, y: 0, s: 1 }; selSig = ''; showQuality(); changed();
+      if (q && q.level === 'baja') toast('Esa foto es chica (' + q.w + '×' + q.h + ') y se verá borrosa.', 4000);
+      return;
+    }
     if (q && q.level === 'baja') toast('Esa foto es chica (' + q.w + '×' + q.h + ') y se verá borrosa. Busca una más grande.', 4500);
     if (isCollage()) {
       media = media.filter(function (m) { return m.kind === 'img'; });
@@ -693,17 +693,20 @@
       reelSecs: st ? st.reelSecs || 30 : 30, fx: st ? st.fx || '' : '', collage: st ? st.collage || '3' : '3', frame: st ? st.frame !== false : true, colRatio: st ? st.colRatio || '' : '',
       name: it.name || '', headline: it.headline || '', pos: {},
       kind: it.kind || '', concert: it.concert ? JSON.parse(JSON.stringify(it.concert)) : null, month: it.month || null,
-      titleFont: st ? st.titleFont || '' : '', titles: [] };
-    if (st.kind) st.name = it.kind === 'concierto' ? it.concert.banda || '' : 'Conciertos ' + ((it.month && it.month.label) || '');
+      titleFont: st ? st.titleFont || '' : '', titles: [], cstyle: st ? st.cstyle || 'poster' : 'poster',
+      band: it.band || null, slide: 1, slideMedia: [null, null, null, null, null], sig: '' };
+    sel = null; selSig = ''; bandBase = null;
+    if (st.kind) st.name = it.kind === 'concierto' ? it.concert.banda || '' : it.kind === 'banda' ? it.name || '' : 'Conciertos ' + ((it.month && it.month.label) || '');
     $('#f-name').value = st.name; $('#f-head').value = st.headline; $('#f-cap').value = it.caption || '';
+    applySig(); markBtn();
     $('#orig').textContent = it.translated ? '' : 'Esta noticia viene en inglés. Escribe el titular y el caption en español, o pídeselos a Claude.';
     $('#b-copy-orig').classList.toggle('hidden', it.translated);
     $('#b-photo-news').classList.toggle('hidden', !!it.blank || it.kind === 'mes' || (it.kind === 'concierto' && !it.img));
-    $('#b-photo-news').textContent = it.kind === 'concierto' ? 'Póster' : 'Foto de la nota';
+    $('#b-photo-news').textContent = it.kind === 'concierto' || it.kind === 'banda' ? 'Póster' : 'Foto de la nota';
     $('#b-open').classList.toggle('hidden', !!it.blank || !!it.kind && !it.link);
     $('#b-open').textContent = it.kind ? 'Ver liga del concierto' : 'Ver nota original';
     $('#b-copy-orig').classList.toggle('hidden', it.translated || !!it.kind);
-    fillConcertBox();
+    fillConcertBox(); loadCredLogos();
     usedBar();
     show('v-edit');
     $('.edit-scroll').scrollTop = 0;
@@ -711,6 +714,7 @@
     if (!$('#fx-row .chip')) buildReelOptions();
     setPage(st.page); setBw(st.bw); setFormat(st.format); filterThumbs(); markReelOptions();
     if (it.kind === 'mes') { /* sin foto */ }
+    else if (it.kind === 'banda') { if (it.img) { busy(true); nget(it.img, 'image').then(function (r) { return loadImg(r.data); }).then(function (im) { busy(false); bandBase = { kind: 'img', img: im }; st.slideMedia = [0, 1, 2, 3, 4].map(function () { return { kind: 'img', img: im }; }); selSig = ''; showQuality(); changed(); }).catch(function () { busy(false); toast('No pude bajar el póster. Elige fotos de tu galería.', 4000); }); } }
     else if (it.kind === 'concierto') { if (it.img) setPhotoFromUrl(it.img).catch(function () { toast('No pude bajar el póster. Elige una foto de tu galería o de la búsqueda.', 4000); }); }
     else if (it.blank) { toast('Nota en blanco: escribe el texto y elige una foto de tu galería o de la búsqueda.', 4000); }
     else if (it.img && it.translated) setPhotoFromUrl(it.img).catch(function () { newsPhoto(); });
@@ -721,13 +725,15 @@
     var on = !!(current && current.url && isPub(current.url));
     $('#used-bar').classList.toggle('hidden', !on);
     if (on) { var l = pubLines(current.url); $('#used-txt').textContent = l.length ? l.join(' / ') : 'Esta noticia está marcada como publicada.'; }
+    if ($('#b-mark')) markBtn();
   }
   $('#b-unmark').onclick = function () { if (current) { unmarkPublished(current.url); usedBar(); toast('Lista para publicarse otra vez'); } };
   $('#f-name').oninput = function () { st.name = this.value; changed(); };
   $('#f-head').oninput = function () { st.headline = this.value; changed(); };
   $('#f-cap').oninput = function () { ver++; };
   $('#btn-back').onclick = function () { stopLoop(); back(); };
-  $('#b-photo-news').onclick = function () { if (st && st.kind === 'concierto') { if (current.img) setPhotoFromUrl(current.img).catch(function () { toast('No pude bajar el póster.'); }); } else newsPhoto(); };
+  $('#b-photo-news').onclick = function () { if (st && st.kind === 'banda') { if (bandBase) { st.slideMedia[(st.slide || 1) - 1] = { kind: 'img', img: bandBase.img }; posNow().photo = { x: 0, y: 0, s: 1 }; selSig = ''; changed(); } return; }
+    if (st && st.kind === 'concierto') { if (current.img) setPhotoFromUrl(current.img).catch(function () { toast('No pude bajar el póster.'); }); } else newsPhoto(); };
   $('#b-reset').onclick = function () { st.pos[MNRender.posKey(st)] = MNRender.newPos(); changed(); };
   $('#b-open').onclick = function () { var u = current && (current.link || current.url); if (u && /^https?:/.test(u)) A ? A.openUrl(u) : window.open(u); };
   $('#b-copy-orig').onclick = function () { if (current) { copy(current.orig || current.headline); toast('Título original copiado'); } };
@@ -764,23 +770,23 @@
     v.src = url; v.load();
   };
 
-  /* Arrastrar título y foto; con dos dedos: tamaño del título o zoom de la foto */
-  var pts = {}, gesture = null;
+  /* v2.6: elegir cada elemento con un toque (foto, título, logo, créditos); solo el elegido se mueve y cambia de tamaño.
+     Con un elemento elegido, arrastrar o pellizcar en cualquier parte lo ajusta a él; un toque en otro elemento lo cambia;
+     "Listo" lo suelta. Sin nada elegido, tocar y arrastrar un elemento lo elige de una vez. */
+  var pts = {}, gesture = null, sel = null, tapCand = null;
   function toCanvas(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; }
   function inRect(t, p, m) { return t && p.x >= t.x - m && p.x <= t.x + t.w + m && p.y >= t.y - m && p.y <= t.y + t.h + m; }
   // v2.5: títulos extra del collage (el de encima gana). -1 = título principal, null = ninguno.
   function titleHit(p) {
     var ts = titleRect && titleRect.titles;
     if (ts) for (var i = ts.length - 1; i >= 0; i--) if (inRect(ts[i], p, 24)) return i;
-    return inRect(titleRect, p, 30) ? -1 : null;
+    return titleRect && titleRect.x > -9000 && inRect(titleRect, p, 30) ? -1 : null;
   }
-  function inTitle(p) { return titleHit(p) !== null; }
   function tp(pos, ti) {
     if (ti == null || ti < 0) return pos.title;
     if (!pos.titles) pos.titles = [];
     return pos.titles[ti] || (pos.titles[ti] = { dx: 0, dy: 0, s: 1 });
   }
-  function inLogo(p) { return !inTitle(p) && inRect(titleRect && titleRect.logo, p, 20); }
   function lp(pos) { if (!pos.logo) pos.logo = { dx: 0, dy: 0, s: 1 }; return pos.logo; }
   // Collage: recuadro de foto bajo el dedo.
   function slotAt(p) {
@@ -794,9 +800,38 @@
     var g = !isCollage() && titleRect && titleRect.grad; if (!g) return null;
     if (Math.hypot(p.x - gradHandleX(g.gi), p.y - g.y) <= GR + 26) return 'handle';
     var dy = Math.abs(p.y - g.y);
-    if (dy <= 14 || (dy <= 30 && !inTitle(p))) return 'line'; // encima del título, solo muy cerca de la línea
+    if (dy <= 14 || (dy <= 30 && titleHit(p) === null)) return 'line'; // encima del título, solo muy cerca de la línea
     return null;
   }
+  function elRect(k) {
+    var r = titleRect; if (!r || !k) return null;
+    if (k === 'photo') return r.photo || null;
+    if (k === 'title') return r.x > -9000 ? r : null;
+    if (k === 'logo' || k === 'tk' || k === 'pr') return r[k] || null;
+    if (/^t\d+$/.test(k)) return (r.titles && r.titles[+k.slice(1)]) || null;
+    if (/^slot\d+$/.test(k)) return (r.slots && r.slots[+k.slice(4)]) || null;
+    return null;
+  }
+  function elObj(k, pos) {
+    if (k === 'photo') return { o: pos.photo, xk: 'x', yk: 'y', min: 0.5, max: 6 };
+    if (k === 'title') return { o: pos.title, xk: 'dx', yk: 'dy', min: 0.4, max: 2.6 };
+    if (k === 'logo') return { o: lp(pos), xk: 'dx', yk: 'dy', min: 0.3, max: 3 };
+    if (k === 'tk' || k === 'pr') { if (!pos[k]) pos[k] = { dx: 0, dy: 0, s: 1 }; return { o: pos[k], xk: 'dx', yk: 'dy', min: 0.3, max: 3 }; }
+    if (/^t\d+$/.test(k)) return { o: tp(pos, +k.slice(1)), xk: 'dx', yk: 'dy', min: 0.4, max: 2.6 };
+    if (/^slot\d+$/.test(k)) return { o: sp(pos, +k.slice(4)), xk: 'x', yk: 'y', min: 0.5, max: 6 };
+    return null;
+  }
+  function hitAt(p) {
+    var r = titleRect; if (!r) return null;
+    if (inRect(r.tk, p, 14)) return 'tk';
+    if (inRect(r.pr, p, 14)) return 'pr';
+    var ti = titleHit(p); if (ti !== null) return ti < 0 ? 'title' : 't' + ti;
+    if (inRect(r.logo, p, 20)) return 'logo';
+    var si = slotAt(p); if (si >= 0) return 'slot' + si;
+    if (isCollage() || isKind('mes')) return null;
+    return 'photo';
+  }
+  function setSel(k) { sel = k || null; renderSelBar(); draw(); }
   var lastHandleTap = 0;
   function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
   cv.addEventListener('pointerdown', function (e) {
@@ -805,92 +840,205 @@
     pts[e.pointerId] = toCanvas(e);
     var ids = Object.keys(pts), pos = posNow();
     if (ids.length === 1) {
-      var p = pts[ids[0]], gh = gradHit(p), g = titleRect && titleRect.grad, si = slotAt(p);
+      var p = pts[ids[0]], gh = gradHit(p), g = titleRect && titleRect.grad;
       if (gh === 'handle') {
         var now = Date.now();
         if (now - lastHandleTap < 380) { pos.grad = null; pos.gi = null; lastHandleTap = 0; gesture = null; toast('Degradado como estaba'); changed(); return; }
         lastHandleTap = now;
       }
-      gesture = gh === 'handle' ? { mode: 'grad', axis: null, sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }
-        : gh === 'line' ? { mode: 'grad', axis: 'y', sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }
-        : inTitle(p) ? (function (ti) { return { mode: 'title', ti: ti, sx: p.x, sy: p.y, ox: tp(pos, ti).dx, oy: tp(pos, ti).dy }; })(titleHit(p))
-        : inLogo(p) ? { mode: 'logo', sx: p.x, sy: p.y, ox: lp(pos).dx, oy: lp(pos).dy }
-        : si >= 0 ? { mode: 'slot', i: si, sx: p.x, sy: p.y, ox: sp(pos, si).x, oy: sp(pos, si).y }
-        : isCollage() || isKind('mes') ? null
-        : { mode: 'photo', sx: p.x, sy: p.y, ox: pos.photo.x, oy: pos.photo.y };
+      if (gh) { tapCand = null; gesture = { mode: 'grad', axis: gh === 'line' ? 'y' : null, sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }; return; }
+      var hk = hitAt(p);
+      if (!sel && hk) { sel = hk; renderSelBar(); }
+      tapCand = { k: hk, x: p.x, y: p.y, moved: false };
+      var E = sel && elObj(sel, pos);
+      gesture = E ? { mode: 'drag', sx: p.x, sy: p.y, ox: E.o[E.xk] || 0, oy: E.o[E.yk] || 0 } : null;
     } else if (ids.length === 2) {
+      if (gesture && gesture.mode === 'grad') return;
+      tapCand = null;
       var a = pts[ids[0]], b = pts[ids[1]], mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      var sj = gesture && gesture.mode === 'slot' ? gesture.i : slotAt(mid);
-      if (gesture && gesture.mode === 'grad') {
-        // con un segundo dedo sobre la línea no hace nada más
-      } else if ((gesture && gesture.mode === 'title') || inTitle(mid) || inTitle(a) || inTitle(b)) {
-        var ti = gesture && gesture.mode === 'title' ? gesture.ti : [mid, a, b].map(titleHit).filter(function (x) { return x !== null; })[0], T = tp(pos, ti);
-        gesture = { mode: 'pinchTitle', ti: ti, d: dist(a, b), s: T.s || 1, ox: T.dx, oy: T.dy, cx: mid.x, cy: mid.y };
-      } else if (inLogo(mid) || inLogo(a) || inLogo(b) || (gesture && gesture.mode === 'logo')) {
-        gesture = { mode: 'pinchLogo', d: dist(a, b), s: lp(pos).s || 1, ox: lp(pos).dx, oy: lp(pos).dy, cx: mid.x, cy: mid.y };
-      } else if (isKind('mes')) {
-        gesture = null;
-      } else if (isCollage()) {
-        gesture = sj >= 0 ? { mode: 'pinchSlot', i: sj, d: dist(a, b), s: sp(pos, sj).s || 1, ox: sp(pos, sj).x, oy: sp(pos, sj).y, cx: mid.x, cy: mid.y } : null;
-      } else {
-        gesture = { mode: 'pinch', d: dist(a, b), s: pos.photo.s, ox: pos.photo.x, oy: pos.photo.y, cx: mid.x, cy: mid.y };
-      }
+      if (!sel) { var hk2 = hitAt(mid); if (hk2) { sel = hk2; renderSelBar(); } }
+      var E2 = sel && elObj(sel, pos);
+      gesture = E2 ? { mode: 'pinch', d: dist(a, b) || 1, s: E2.o.s || 1, ox: E2.o[E2.xk] || 0, oy: E2.o[E2.yk] || 0, cx: mid.x, cy: mid.y } : null;
     }
   });
   cv.addEventListener('pointermove', function (e) {
-    if (!pts[e.pointerId] || !gesture) return;
+    if (!pts[e.pointerId]) return;
     pts[e.pointerId] = toCanvas(e);
     var ids = Object.keys(pts), pos = posNow();
+    if (tapCand && ids.length === 1 && dist(pts[ids[0]], tapCand) > 12) tapCand.moved = true;
+    if (!gesture) return;
     if (gesture.mode === 'grad' && ids.length >= 1) {
       var gp = pts[ids[0]], ddx = gp.x - gesture.sx, ddy = gp.y - gesture.sy;
       if (!gesture.axis) { if (Math.abs(ddx) < 18 && Math.abs(ddy) < 18) return; gesture.axis = Math.abs(ddx) > Math.abs(ddy) ? 'x' : 'y'; lastHandleTap = 0; }
       if (gesture.axis === 'y') pos.grad = Math.round(Math.max(gesture.min, Math.min(gesture.max, gesture.oy + ddy)));
       else pos.gi = Math.round(Math.max(0.1, Math.min(1, gesture.ogi + ddx * 0.9 / (GX1 - GX0))) * 100) / 100;
-    } else if (gesture.mode === 'slot' && ids.length === 1) {
-      var sq = pts[ids[0]], s0 = sp(pos, gesture.i); s0.x = gesture.ox + sq.x - gesture.sx; s0.y = gesture.oy + sq.y - gesture.sy;
-    } else if (gesture.mode === 'pinchSlot' && ids.length >= 2) {
-      var u1 = pts[ids[0]], u2 = pts[ids[1]], s1 = sp(pos, gesture.i);
-      s1.s = Math.max(0.5, Math.min(6, gesture.s * dist(u1, u2) / gesture.d));
-      s1.x = gesture.ox + ((u1.x + u2.x) / 2 - gesture.cx); s1.y = gesture.oy + ((u1.y + u2.y) / 2 - gesture.cy);
-    } else if (gesture.mode === 'title' && ids.length === 1) {
-      var p = pts[ids[0]], T0 = tp(pos, gesture.ti); T0.dx = gesture.ox + p.x - gesture.sx; T0.dy = gesture.oy + p.y - gesture.sy;
-    } else if (gesture.mode === 'logo' && ids.length === 1) {
-      var l = pts[ids[0]]; lp(pos).dx = gesture.ox + l.x - gesture.sx; lp(pos).dy = gesture.oy + l.y - gesture.sy;
-    } else if (gesture.mode === 'pinchLogo' && ids.length >= 2) {
-      var g1 = pts[ids[0]], g2 = pts[ids[1]];
-      lp(pos).s = Math.max(0.4, Math.min(2.5, gesture.s * dist(g1, g2) / gesture.d));
-      lp(pos).dx = gesture.ox + ((g1.x + g2.x) / 2 - gesture.cx); lp(pos).dy = gesture.oy + ((g1.y + g2.y) / 2 - gesture.cy);
-    } else if (gesture.mode === 'photo' && ids.length === 1) {
-      var q = pts[ids[0]]; pos.photo.x = gesture.ox + q.x - gesture.sx; pos.photo.y = gesture.oy + q.y - gesture.sy;
+    } else if (gesture.mode === 'drag' && ids.length === 1) {
+      var E = elObj(sel, pos); if (!E) return;
+      var q = pts[ids[0]]; E.o[E.xk] = gesture.ox + q.x - gesture.sx; E.o[E.yk] = gesture.oy + q.y - gesture.sy;
     } else if (gesture.mode === 'pinch' && ids.length >= 2) {
-      var a = pts[ids[0]], b = pts[ids[1]], k = dist(a, b) / gesture.d;
-      pos.photo.s = Math.max(0.5, Math.min(6, gesture.s * k));
-      pos.photo.x = gesture.ox + ((a.x + b.x) / 2 - gesture.cx); pos.photo.y = gesture.oy + ((a.y + b.y) / 2 - gesture.cy);
-    } else if (gesture.mode === 'pinchTitle' && ids.length >= 2) {
-      var c1 = pts[ids[0]], c2 = pts[ids[1]], T1 = tp(pos, gesture.ti);
-      T1.s = Math.max(0.4, Math.min(2.6, gesture.s * dist(c1, c2) / gesture.d));
-      T1.dx = gesture.ox + ((c1.x + c2.x) / 2 - gesture.cx); T1.dy = gesture.oy + ((c1.y + c2.y) / 2 - gesture.cy);
+      var E2 = elObj(sel, pos); if (!E2) return;
+      var a = pts[ids[0]], b = pts[ids[1]];
+      E2.o.s = Math.max(E2.min, Math.min(E2.max, gesture.s * dist(a, b) / gesture.d));
+      E2.o[E2.xk] = gesture.ox + ((a.x + b.x) / 2 - gesture.cx); E2.o[E2.yk] = gesture.oy + ((a.y + b.y) / 2 - gesture.cy);
     }
     changed();
   });
   function up(e) {
     delete pts[e.pointerId];
-    var ids = Object.keys(pts);
+    var ids = Object.keys(pts), pos = posNow();
     if (ids.length === 1) {
-      var p = pts[ids[0]], pos = posNow();
-      gesture = gesture && gesture.mode === 'grad' ? gesture
-        : gesture && gesture.mode === 'pinchTitle' ? { mode: 'title', ti: gesture.ti, sx: p.x, sy: p.y, ox: tp(pos, gesture.ti).dx, oy: tp(pos, gesture.ti).dy }
-        : gesture && gesture.mode === 'pinchLogo' ? { mode: 'logo', sx: p.x, sy: p.y, ox: lp(pos).dx, oy: lp(pos).dy }
-        : gesture && gesture.mode === 'pinchSlot' ? { mode: 'slot', i: gesture.i, sx: p.x, sy: p.y, ox: sp(pos, gesture.i).x, oy: sp(pos, gesture.i).y }
-        : isCollage() || isKind('mes') ? null
-        : { mode: 'photo', sx: p.x, sy: p.y, ox: pos.photo.x, oy: pos.photo.y };
+      var p = pts[ids[0]], E = sel && elObj(sel, pos);
+      gesture = gesture && gesture.mode === 'grad' ? gesture : E ? { mode: 'drag', sx: p.x, sy: p.y, ox: E.o[E.xk] || 0, oy: E.o[E.yk] || 0 } : null;
+    } else if (!ids.length) {
+      if (tapCand && !tapCand.moved && tapCand.k !== sel) sel = tapCand.k; // un toque cambia el elemento elegido
+      tapCand = null; gesture = null; renderSelBar(); changed();
     }
-    else if (!ids.length) { gesture = null; changed(); }
   }
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 
+  /* Marco del elemento elegido (solo en la vista previa) y botones de EDITANDO. */
+  var SEL_COLOR = { photo: '#8DFF1F', slot: '#8DFF1F', title: '#ff2bd6', t: '#ff2bd6', logo: '#29d3ff', tk: '#ffd400', pr: '#ffd400' };
+  function selKind(k) { return /^slot/.test(k) ? 'slot' : /^t\d/.test(k) ? 't' : k; }
+  function selName(k) {
+    if (k === 'photo') return isKind('concierto') && st.cstyle !== 'clasica' ? 'Póster' : 'Foto';
+    if (k === 'title') return isKind('concierto') ? (st.cstyle === 'poster' ? 'Franja' : st.cstyle === 'minimal' ? 'Fecha' : 'Texto') : 'Título';
+    if (k === 'logo') return 'Logo';
+    if (k === 'tk') return 'Boletos';
+    if (k === 'pr') return 'Presenta';
+    if (/^t\d/.test(k)) return 'Título ' + (+k.slice(1) + 2);
+    if (/^slot\d/.test(k)) return 'Foto ' + (+k.slice(4) + 1);
+    return k;
+  }
+  function selFrame() {
+    if (!sel) return;
+    var r = elRect(sel); if (!r) return;
+    var col = SEL_COLOR[selKind(sel)] || '#fff';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+    var x = Math.max(4, r.x), y = Math.max(4, r.y), w = Math.min(cv.width - 4, r.x + r.w) - x, h = Math.min(cv.height - 4, r.y + r.h) - y;
+    ctx.lineWidth = 6; ctx.strokeStyle = col; ctx.setLineDash([22, 14]); ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 8;
+    ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+    ctx.fillStyle = col; [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].forEach(function (c) { ctx.beginPath(); ctx.arc(c[0], c[1], 14, 0, 7); ctx.fill(); });
+    ctx.shadowBlur = 0; ctx.font = '34px "Oswald"'; var t = selName(sel).toUpperCase(), tw = ctx.measureText(t).width;
+    var ly = y > 60 ? y - 50 : y + 10; ctx.fillRect(x + 10, ly, tw + 28, 46); ctx.fillStyle = '#000'; ctx.textBaseline = 'middle'; ctx.fillText(t, x + 24, ly + 24);
+    ctx.restore();
+  }
+  var selSig = '';
+  function selKeys() {
+    var r = titleRect, out = []; if (!r) return out;
+    if (isCollage()) { (r.slots || []).forEach(function (s, i) { if (media.filter(function (m) { return m.kind === 'img'; })[i]) out.push('slot' + i); }); }
+    else if (!isKind('mes') && r.photo) out.push('photo');
+    if (r.x > -9000) out.push('title');
+    (r.titles || []).forEach(function (t, i) { out.push('t' + i); });
+    if (r.logo) out.push('logo');
+    if (r.tk) out.push('tk');
+    if (r.pr) out.push('pr');
+    return out;
+  }
+  function cropIndex() { // qué foto se recorta: la elegida
+    if (!sel) return null;
+    if (/^slot/.test(sel)) { var imgs = media.filter(function (m) { return m.kind === 'img'; }); return imgs[+sel.slice(4)] || null; }
+    if (sel !== 'photo') return null;
+    if (isKind('banda')) return st.slideMedia[(st.slide || 1) - 1] || bandBase;
+    return media[0] && media[0].kind === 'img' ? media[0] : null;
+  }
+  function renderSelBar() {
+    var keys = selKeys(); if (sel && keys.indexOf(sel) < 0 && elRect(sel) == null) sel = null;
+    var sig = keys.join(',') + '|' + sel + '|' + !!cropIndex();
+    if (sig === selSig) return; selSig = sig;
+    $('#sel-chips').innerHTML = keys.map(function (k) { return '<button class="chip sm sel-' + selKind(k) + (k === sel ? ' on' : '') + '" data-sel="' + k + '">' + esc(selName(k)) + '</button>'; }).join('');
+    $$('#sel-chips [data-sel]').forEach(function (b) { b.onclick = function () { setSel(b.dataset.sel === sel ? null : b.dataset.sel); }; });
+    $('#sel-crop').classList.toggle('hidden', !cropIndex());
+    $('#sel-center').textContent = sel ? 'Centrar ' + selName(sel).toLowerCase() : 'Centrar';
+    $('#sel-done').classList.toggle('hidden', !sel);
+  }
+  $('#sel-done').onclick = function () { setSel(null); };
+  $('#sel-center').onclick = function () {
+    var pos = posNow();
+    if (!sel) { st.pos[MNRender.posKey(st)] = MNRender.newPos(); changed(); return; }
+    var E = elObj(sel, pos); if (E) { E.o[E.xk] = 0; E.o[E.yk] = 0; E.o.s = 1; } changed();
+  };
+  $('#sel-crop').onclick = function () { var m = cropIndex(); if (m) openCrop(m); };
+
+  /* v2.6: recortar la foto (Libre, 3:4, 4:5, 1:1, 9:16). El recorte reemplaza la foto; "Original" la regresa completa. */
+  var crop = null, RATIOS = [['', 'Libre'], ['0.75', '3:4'], ['0.8', '4:5'], ['1', '1:1'], ['0.5625', '9:16']];
+  function openCrop(m) {
+    var img = m.orig || m.img, d = { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
+    var r0 = m.crop ? Object.assign({}, m.crop) : { x: 0, y: 0, w: d.w, h: d.h };
+    crop = { m: m, img: img, d: d, r: r0, ratio: m.cropRatio || '' };
+    $('#crop').classList.remove('hidden');
+    $('#crop-ratios').innerHTML = RATIOS.map(function (x) { return '<button class="chip sm" data-ratio="' + x[0] + '">' + x[1] + '</button>'; }).join('');
+    $$('#crop-ratios [data-ratio]').forEach(function (b) { b.onclick = function () { crop.ratio = b.dataset.ratio; fitRatio(); drawCrop(); }; });
+    requestAnimationFrame(function () { sizeCrop(); drawCrop(); });
+  }
+  function sizeCrop() {
+    var c = $('#crop-cv'), stage = $('.crop-stage'), sw = stage.clientWidth || 360, sh = stage.clientHeight || 480;
+    var k = Math.min(sw / crop.d.w, sh / crop.d.h); crop.k = k;
+    c.width = Math.round(crop.d.w * k); c.height = Math.round(crop.d.h * k); c.style.width = c.width + 'px'; c.style.height = c.height + 'px';
+  }
+  function fitRatio() {
+    var R = parseFloat(crop.ratio); if (!R) return;
+    var r = crop.r, cx = r.x + r.w / 2, cy = r.y + r.h / 2, w = r.w, h = w / R;
+    if (h > r.h) { h = r.h; w = h * R; }
+    if (w > crop.d.w) { w = crop.d.w; h = w / R; } if (h > crop.d.h) { h = crop.d.h; w = h * R; }
+    crop.r = clampR({ x: cx - w / 2, y: cy - h / 2, w: w, h: h });
+  }
+  function clampR(r) { r.w = Math.max(40, Math.min(crop.d.w, r.w)); r.h = Math.max(40, Math.min(crop.d.h, r.h)); r.x = Math.max(0, Math.min(crop.d.w - r.w, r.x)); r.y = Math.max(0, Math.min(crop.d.h - r.h, r.y)); return r; }
+  function drawCrop() {
+    var c = $('#crop-cv'), x = c.getContext('2d'), k = crop.k, r = crop.r;
+    x.clearRect(0, 0, c.width, c.height); x.drawImage(crop.img, 0, 0, c.width, c.height);
+    x.fillStyle = 'rgba(0,0,0,0.6)';
+    x.fillRect(0, 0, c.width, r.y * k); x.fillRect(0, (r.y + r.h) * k, c.width, c.height - (r.y + r.h) * k);
+    x.fillRect(0, r.y * k, r.x * k, r.h * k); x.fillRect((r.x + r.w) * k, r.y * k, c.width - (r.x + r.w) * k, r.h * k);
+    x.strokeStyle = '#fff'; x.lineWidth = 2; x.strokeRect(r.x * k, r.y * k, r.w * k, r.h * k);
+    x.strokeStyle = 'rgba(255,255,255,0.35)'; x.lineWidth = 1;
+    for (var i = 1; i < 3; i++) { x.beginPath(); x.moveTo((r.x + r.w * i / 3) * k, r.y * k); x.lineTo((r.x + r.w * i / 3) * k, (r.y + r.h) * k); x.moveTo(r.x * k, (r.y + r.h * i / 3) * k); x.lineTo((r.x + r.w) * k, (r.y + r.h * i / 3) * k); x.stroke(); }
+    x.fillStyle = '#8DFF1F';
+    var hs = 16; [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]].forEach(function (p) { x.fillRect(p[0] * k - hs / 2, p[1] * k - hs / 2, hs, hs); });
+    [[r.x + r.w / 2, r.y], [r.x + r.w / 2, r.y + r.h], [r.x, r.y + r.h / 2], [r.x + r.w, r.y + r.h / 2]].forEach(function (p) { x.fillRect(p[0] * k - 12, p[1] * k - 4, 24, 8); });
+    $$('#crop-ratios [data-ratio]').forEach(function (b) { b.classList.toggle('on', b.dataset.ratio === crop.ratio); });
+  }
+  (function cropGestures() {
+    var c = $('#crop-cv'), g = null;
+    function at(e) { var b = c.getBoundingClientRect(); return { x: (e.clientX - b.left) / crop.k, y: (e.clientY - b.top) / crop.k }; }
+    c.addEventListener('pointerdown', function (e) {
+      if (!crop) return; c.setPointerCapture(e.pointerId);
+      var p = at(e), r = crop.r, m = 26 / crop.k, edge = '';
+      if (Math.abs(p.y - r.y) < m) edge += 'n'; else if (Math.abs(p.y - (r.y + r.h)) < m) edge += 's';
+      if (Math.abs(p.x - r.x) < m) edge += 'w'; else if (Math.abs(p.x - (r.x + r.w)) < m) edge += 'e';
+      if (!edge && !(p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h)) return;
+      g = { edge: edge, p: p, r: Object.assign({}, r) };
+    });
+    c.addEventListener('pointermove', function (e) {
+      if (!g) return;
+      var p = at(e), dx = p.x - g.p.x, dy = p.y - g.p.y, r = Object.assign({}, g.r), R = parseFloat(crop.ratio);
+      if (!g.edge) { r.x += dx; r.y += dy; crop.r = clampR(r); drawCrop(); return; }
+      if (g.edge.indexOf('w') >= 0) { r.x += dx; r.w -= dx; } if (g.edge.indexOf('e') >= 0) r.w += dx;
+      if (g.edge.indexOf('n') >= 0) { r.y += dy; r.h -= dy; } if (g.edge.indexOf('s') >= 0) r.h += dy;
+      if (R) { var nh = r.w / R; if (g.edge.indexOf('n') >= 0) r.y += r.h - nh; r.h = nh; if (g.edge === 'n' || g.edge === 's') { var nw = r.h * R; r.x += (r.w - nw) / 2; r.w = nw; } }
+      if (r.x < 0) { r.w += r.x; r.x = 0; } if (r.y < 0) { r.h += r.y; r.y = 0; }
+      if (r.x + r.w > crop.d.w) r.w = crop.d.w - r.x; if (r.y + r.h > crop.d.h) r.h = crop.d.h - r.y;
+      if (r.w >= 40 && r.h >= 40) { crop.r = r; drawCrop(); }
+    });
+    ['pointerup', 'pointercancel'].forEach(function (ev) { c.addEventListener(ev, function () { g = null; }); });
+  })();
+  function closeCrop() { $('#crop').classList.add('hidden'); crop = null; }
+  $('#crop-cancel').onclick = closeCrop;
+  $('#crop-orig').onclick = function () {
+    var m = crop.m; if (m.orig) { m.img = m.orig; m.orig = null; } m.crop = null; m.cropRatio = '';
+    closeCrop(); afterCrop(); toast('Foto completa otra vez');
+  };
+  $('#crop-apply').onclick = function () {
+    var m = crop.m, r = crop.r, c = document.createElement('canvas');
+    c.width = Math.round(r.w); c.height = Math.round(r.h);
+    c.getContext('2d').drawImage(crop.img, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+    var orig = crop.img, rr = Object.assign({}, r), ratio = crop.ratio;
+    closeCrop();
+    loadImg(c.toDataURL('image/jpeg', 0.95)).then(function (im) { m.orig = orig; m.img = im; m.crop = rr; m.cropRatio = ratio; afterCrop(); toast('Foto recortada'); });
+  };
+  function afterCrop() { var pos = posNow(); if (sel === 'photo') pos.photo = { x: 0, y: 0, s: 1 }; else if (/^slot/.test(sel)) pos.slots[+sel.slice(4)] = { x: 0, y: 0, s: 1 }; renderMediaStrip(); showQuality(); filterThumbs(); selSig = ''; changed(); restartLoop(); }
+
   /* Guardar y compartir */
-  function jpegB64() { staticBg(); MNRender.render(ctx, st, assets, cfg); var b = cv.toDataURL('image/jpeg', 0.95).split(',')[1]; draw(); return b; } // la vista previa vuelve con la línea
+  function jpegB64(noDraw) { staticBg(); MNRender.render(ctx, st, assets, cfg); var b = cv.toDataURL('image/jpeg', 0.95).split(',')[1]; if (!noDraw) draw(); return b; } // la vista previa vuelve con la línea
   function slug() { return (st.name || 'post').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40); }
   function fileName(ext) { return (st.page === 'memes' ? 'metalmemesmx' : 'metalmorfosis') + '-' + slug() + '-' + Date.now() + '.' + (ext || 'jpg'); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -983,6 +1131,12 @@
 
   $('#b-save').onclick = function () {
     if (exporting) return;
+    if (isKind('banda')) { // las 5 imágenes del carrusel
+      var list = bandJpegs(), ok = 0;
+      list.forEach(function (b, i) { var r = A ? A.saveImage(b, fileName().replace(/\.jpg$/, '-' + (i + 1) + '.jpg')) : 'ok'; if (r === 'ok') ok++; if (!A) { var a = document.createElement('a'); a.href = 'data:image/jpeg;base64,' + b; a.download = fileName().replace(/\.jpg$/, '-' + (i + 1) + '.jpg'); a.click(); } });
+      toast(ok === 5 ? 'Las 5 imágenes quedaron en Galería › Pictures › Metal News' : 'Se guardaron ' + ok + ' de 5', 3500); if (ok) noteShared();
+      return;
+    }
     if (isReel()) {
       if (!needsBg('Reel')) return;
       exportReel().then(function (name) {
@@ -1004,8 +1158,17 @@
   $('#b-share').onclick = function () {
     if (exporting) return;
     var cap = finalCaption();
+    if (isKind('banda')) {
+      pickShareApp(function (pkg) {
+        var r = A && A.shareImages ? A.shareImages(JSON.stringify(bandJpegs()), cap, slug(), pkg) : 'Esta versión no comparte varias imágenes';
+        if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
+        toast('Caption copiado. Pégalo al publicar.', 4000); noteShared();
+      });
+      return;
+    }
     if (isReel()) {
       if (!needsBg('Reel')) return;
+      if (A && A.shareVideoTo) { pickShareApp(function (pkg) { shareReelTo(cap, pkg); }); return; }
       exportReel().then(function (name) {
         var r = A.shareVideo(name, cap);
         if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
@@ -1016,12 +1179,218 @@
     }
     if (!needsBg('post')) return;
     if (A) {
-      var r = A.share(jpegB64(), cap, fileName());
-      if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
-      toast('Caption copiado. Pégalo en Instagram.', 4000);
-    } else { copy(cap); toast('Caption copiado'); }
-    noteShared();
+      pickShareApp(function (pkg) {
+        var r = A.shareTo ? A.shareTo(jpegB64(), cap, fileName(), pkg) : A.share(jpegB64(), cap, fileName());
+        if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
+        toast('Caption copiado. Pégalo al publicar.', 4000); noteShared();
+      });
+    } else { copy(cap); toast('Caption copiado'); noteShared(); }
   };
+  function shareReelTo(cap, pkg) {
+    exportReel().then(function (name) {
+      var r = A.shareVideoTo(name, cap, pkg);
+      if (r !== 'ok') { toast('No se pudo compartir: ' + r); return; }
+      toast('Caption copiado. Pégalo al publicar.', 4000); noteShared();
+    }).catch(function (e) { toast('No pude crear el video: ' + e.message, 5000); });
+  }
+
+  /* ---------- v2.6 Créditos: logos de boletera y promotor ----------
+     Se eligen solos por nombre (TIXR, FunTicket, MusicVibe, Zepeda Bros…); se pueden cambiar, quitar o cargar de la galería. */
+  var CREDS = window.MN_CREDITOS || [];
+  function normName(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function credCustom() { try { return JSON.parse(localStorage.getItem('mn_credlogos') || '{}'); } catch (e) { return {}; } }
+  function credAuto(name) {
+    var n = normName(name); if (!n) return null;
+    var cu = credCustom(); if (cu[n]) return 'custom:' + n;
+    for (var i = 0; i < CREDS.length; i++) for (var j = 0; j < CREDS[i].match.length; j++) if (n.indexOf(CREDS[i].match[j]) >= 0) return CREDS[i].id;
+    return null;
+  }
+  function credSrc(id) {
+    if (!id || id === 'none') return null;
+    if (id.indexOf('custom:') === 0) return credCustom()[id.slice(7)] || null;
+    for (var i = 0; i < CREDS.length; i++) if (CREDS[i].id === id) return CREDS[i].src;
+    return null;
+  }
+  function credLabel(id) {
+    if (!id) return 'sin logo (va el nombre)';
+    if (id === 'none') return 'sin logo (va el nombre)';
+    if (id.indexOf('custom:') === 0) return 'de tu galería';
+    for (var i = 0; i < CREDS.length; i++) if (CREDS[i].id === id) return CREDS[i].name;
+    return '';
+  }
+  var credImgCache = {};
+  function loadCredLogos() {
+    if (!st || st.kind !== 'concierto') { assets.credTk = assets.credPr = null; return Promise.resolve(); }
+    var c = st.concert;
+    var ids = { tk: c.tkLogo || credAuto(c.boletera), pr: c.prLogo || credAuto(c.promotor) };
+    $('#k-tkLogo-name').textContent = credLabel(ids.tk); $('#k-prLogo-name').textContent = credLabel(ids.pr);
+    return Promise.all(['tk', 'pr'].map(function (w) {
+      var src = credSrc(ids[w]), key = w === 'tk' ? 'credTk' : 'credPr';
+      if (!src) { assets[key] = null; return null; }
+      if (credImgCache[src]) { assets[key] = credImgCache[src]; return null; }
+      return loadImg(src).then(function (im) { credImgCache[src] = im; assets[key] = im; }).catch(function () { assets[key] = null; });
+    })).then(function () { selSig = ''; changed(); });
+  }
+  var klogoTarget = null;
+  $$('[data-klogo]').forEach(function (b) {
+    b.onclick = function () {
+      if (!st || !st.concert) return;
+      var w = b.dataset.klogo, c = st.concert, field = w === 'tk' ? 'tkLogo' : 'prLogo';
+      var acts = CREDS.map(function (x) { return { label: x.name, fn: function () { c[field] = x.id; loadCredLogos(); } }; });
+      acts.push({ label: 'De mi galería', fn: function () { klogoTarget = w; $('#klogo-file').click(); } });
+      acts.push({ label: 'Sin logo (solo el nombre)', fn: function () { c[field] = 'none'; loadCredLogos(); } });
+      showSheet(w === 'tk' ? 'Logo de la boletera' : 'Logo del promotor', acts);
+    };
+  });
+  $('#klogo-file').onchange = function () {
+    var f = this.files && this.files[0], w = klogoTarget; this.value = '';
+    if (!f || !w || !st || !st.concert) return;
+    var fr = new FileReader();
+    fr.onload = function () {
+      loadImg(fr.result).then(function (im) {
+        var s = Math.min(1, 500 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        var name = normName(w === 'tk' ? st.concert.boletera : st.concert.promotor) || ('logo ' + Date.now());
+        var cu = credCustom(); cu[name] = c.toDataURL('image/png');
+        try { localStorage.setItem('mn_credlogos', JSON.stringify(cu)); } catch (e) { toast('No cupo el logo en el teléfono'); return; }
+        st.concert[w === 'tk' ? 'tkLogo' : 'prLogo'] = 'custom:' + name; loadCredLogos(); toast('Logo listo; la app lo recordará para ' + (name || 'este nombre'));
+      });
+    };
+    fr.readAsDataURL(f);
+  };
+
+  /* ---------- v2.6 Hoja de compartir: Instagram, Facebook y Meta Business Suite primero; "Más apps" abre el menú de Android ---------- */
+  var SHARE_APPS = [['com.instagram.android', 'Instagram', 'IG', 'ig'], ['com.facebook.katana', 'Facebook', 'FB', 'fb'], ['com.facebook.pages.app', 'Meta Business Suite', 'META', 'meta']];
+  function pickShareApp(done) {
+    if (!A || !A.shareTo || A.isWeb) { done(''); return; } // web: la hoja del teléfono
+    var inst = (A.installed ? A.installed(SHARE_APPS.map(function (x) { return x[0]; }).join(',')) : '').split(',');
+    var acts = SHARE_APPS.filter(function (x) { return inst.indexOf(x[0]) >= 0; }).map(function (x) { return { label: x[1], icon: x[2], cls: 'app-' + x[3], fn: function () { done(x[0]); } }; });
+    acts.push({ label: 'Más apps (WhatsApp, Drive, etc.)', cls: 'app-more', fn: function () { done(''); } });
+    showSheet('Compartir · el caption ya se copia solo', acts);
+  }
+
+  /* ---------- v2.6 Caption y firma en un solo bloque ---------- */
+  function pageSig() { return buildSig((st.page === 'memes' ? cfg.sigMemes : cfg.sigMorfosis) || ''); }
+  function applySig() {
+    var el = $('#f-cap'), v = el.value, nw = pageSig(), old = st.sig || '';
+    if (old && v.replace(/\s+$/, '').slice(-old.length) === old) v = v.replace(/\s+$/, '').slice(0, -old.length).replace(/\s+$/, '');
+    else v = v.replace(/\s+$/, '');
+    el.value = nw ? v + (v ? '\n\n' : '') + nw : v; st.sig = nw;
+  }
+  function markBtn() {
+    var b = $('#b-mark'), url = current && current.url;
+    b.classList.toggle('hidden', !url);
+    var on = !!(url && isPub(url)); b.classList.toggle('on', on);
+    b.textContent = on ? 'Publicado · Desmarcar' : 'Marcar como publicado';
+  }
+  $('#b-copy-cap').onclick = function () { copy(finalCaption()); toast('Caption copiado'); };
+  $('#b-mark').onclick = function () {
+    var url = current && current.url; if (!url) return;
+    if (!user) { toast('Primero elige tu usuario'); return; }
+    if (isPub(url)) { unmarkPublished(url); toast('Lista para publicarse otra vez'); }
+    else { markPublished(url, st.page, isKind('banda') ? 'carrusel' : st.format === 'reel' ? 'reel' : 'post'); toast('Marcada como publicada en ' + PAGE_NAME[st.page]); shared = null; }
+    markBtn(); usedBar();
+  };
+
+  /* ---------- v2.6 Carrusel de 5 slides con el perfil de la banda ---------- */
+  var bands = [], bandBase = null;
+  function loadBands() {
+    var u = cfg.supaUrl.replace(/\/$/, '') + '/rest/v1/metal_bandas?select=id,banda,datos,concierto_id&limit=500';
+    return nget(u, 'text', supaHeaders()).then(function (r) { var rows = JSON.parse(r.data); bands = Array.isArray(rows) ? rows : []; }).catch(function () { bands = []; });
+  }
+  function bandFor(c) {
+    for (var i = 0; i < bands.length; i++) if (bands[i].concierto_id === c.id) return bands[i];
+    for (var j = 0; j < bands.length; j++) if (normName(bands[j].banda) === normName(c.banda)) return bands[j];
+    return null;
+  }
+  function bandConcertLine(c) {
+    var up = upcoming(c), fs = up.length ? up : c.fechas || [];
+    if (!fs.length) return { l: '', s: '' };
+    var l = 'EN MÉXICO: ' + fs.map(function (f) { var b = MNRender.dateBits(f); return b.day + ' ' + b.mon + ' · ' + shortCity(f.ciudad).toUpperCase(); }).slice(0, 3).join(' / ');
+    var s = [fs.length === 1 ? fs[0].lugar : '', c.boletera ? 'Boletos: ' + shortTickets(c.boletera) : ''].filter(Boolean).join(' · ');
+    return { l: l, s: s };
+  }
+  function openBand(cid) {
+    var c = concById(cid), b = c && bandFor(c); if (!b) return;
+    var D = JSON.parse(JSON.stringify(b.datos || {})), cl = bandConcertLine(c);
+    if (cl.l) { D.concierto = cl.l; D.concierto_sub = cl.s; }
+    var cap = [(D.banda || '') + ': perfil de la banda', D.linea || '', '', 'Desliza para conocer su origen, sus integrantes, su discografía y datos curiosos.'];
+    if (cl.l) cap.push('', '🤘 ' + cl.l.replace('EN MÉXICO: ', 'En México: ') + (cl.s ? ' · ' + cl.s : ''));
+    openEditor({ kind: 'banda', url: 'banda:' + b.id, name: D.banda, band: D, img: c.poster_url || '', translated: true, caption: cap.join('\n') });
+  }
+  function bandImg() { var m = st.slideMedia && st.slideMedia[(st.slide || 1) - 1]; return m ? m.img : bandBase ? bandBase.img : null; }
+  function renderSlides() {
+    $('#slide-row').innerHTML = [1, 2, 3, 4, 5].map(function (n) { return '<button class="chip sm' + (n === st.slide ? ' on' : '') + '" data-slide="' + n + '">' + n + ' · ' + ['Portada', 'Origen', 'Miembros', 'Discos', 'Datos'][n - 1] + '</button>'; }).join('');
+    $$('#slide-row [data-slide]').forEach(function (b) { b.onclick = function () { st.slide = +b.dataset.slide; sel = null; selSig = ''; renderSlides(); renderSelBar(); showQuality(); changed(); }; });
+  }
+  function bandJpegs() {
+    var cur = st.slide, out = [];
+    for (var n = 1; n <= 5; n++) { st.slide = n; out.push(jpegB64(true)); }
+    st.slide = cur; draw(); return out;
+  }
+
+  /* ---------- v2.6 Carga manual de conciertos ----------
+     Se guarda con origen 'manual' y revisado = false; la tarea de la mañana lo revisa y completa sin cambiar lo escrito. */
+  var acPoster = null;
+  function acFechaRow(f) {
+    return '<div class="ac-fecha"><div class="ac-two"><div><label class="lbl">Fecha *</label><input type="date" class="inp" data-f="fecha" value="' + esc(f.fecha || '') + '"></div>' +
+      '<div><label class="lbl">Ciudad *</label><input class="inp" data-f="ciudad" maxlength="60" value="' + esc(f.ciudad || '') + '"></div></div>' +
+      '<input class="inp" data-f="lugar" maxlength="80" placeholder="Lugar (opcional)" value="' + esc(f.lugar || '') + '"><button class="chip sm ghost ac-rm">Quitar fecha</button></div>';
+  }
+  function acRows() { return $$('#ac-fechas .ac-fecha').map(function (r) { var o = {}; r.querySelectorAll('[data-f]').forEach(function (i) { o[i.dataset.f] = i.value.trim(); }); return o; }); }
+  function acRender(list) {
+    $('#ac-fechas').innerHTML = list.map(acFechaRow).join('');
+    $$('#ac-fechas .ac-rm').forEach(function (b, i) { b.onclick = function () { var l = acRows(); l.splice(i, 1); acRender(l.length ? l : [{}]); }; });
+  }
+  $('#b-add-conc').onclick = function () {
+    acPoster = null; ['banda', 'gira', 'link', 'boletera', 'promotor', 'notas'].forEach(function (k) { $('#ac-' + k).value = ''; });
+    $('#ac-poster').innerHTML = '<span>Elegir póster</span>'; $('#ac-msg').textContent = ''; acRender([{}]);
+    show('v-addconc');
+  };
+  $('#ac-back').onclick = back;
+  $('#ac-add-fecha').onclick = function () { var l = acRows(); l.push({}); acRender(l); };
+  $('#ac-poster').onclick = function () { $('#ac-file').click(); };
+  $('#ac-file').onchange = function () {
+    var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function () {
+      loadImg(fr.result).then(function (im) {
+        var s = Math.min(1, 1600 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        acPoster = c.toDataURL('image/jpeg', 0.9);
+        $('#ac-poster').innerHTML = '<img src="' + acPoster + '"><span>Cambiar póster</span>';
+      }).catch(function () { toast('No pude abrir esa imagen'); });
+    };
+    fr.readAsDataURL(f);
+  };
+  function nupload(url, headers, b64, type) {
+    if (A && A.httpUpload) return new Promise(function (res, rej) {
+      var id = cbSeq++; cbs[id] = { res: res, rej: rej }; A.httpUpload(id, url, JSON.stringify(headers || {}), b64, type);
+    });
+    return Promise.reject(new Error('Esta versión no puede subir el póster'));
+  }
+  $('#ac-save').onclick = function () {
+    var banda = $('#ac-banda').value.trim(), fechas = acRows().filter(function (f) { return f.fecha || f.ciudad || f.lugar; }), msg = $('#ac-msg');
+    msg.classList.remove('err');
+    if (!banda) { msg.textContent = 'Falta el nombre de la banda.'; msg.classList.add('err'); return; }
+    if (!fechas.length || fechas.some(function (f) { return !f.fecha || !f.ciudad; })) { msg.textContent = 'Cada fecha necesita el día y la ciudad.'; msg.classList.add('err'); return; }
+    var link = $('#ac-link').value.trim(); if (link && !/^https?:\/\//i.test(link)) link = 'https://' + link;
+    fechas.sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; });
+    var row = { banda: banda, gira: $('#ac-gira').value.trim() || null, fechas: fechas, boletera: $('#ac-boletera').value.trim() || null, promotor: $('#ac-promotor').value.trim() || null,
+      notas: $('#ac-notas').value.trim() || null, fuente_url: link || null, primera_fecha: fechas[0].fecha, origen: 'manual', revisado: false, creado_por: user ? user.ini : null };
+    var base = cfg.supaUrl.replace(/\/$/, ''), btn = $('#ac-save'); btn.disabled = true; msg.textContent = acPoster ? 'Subiendo el póster…' : 'Guardando…';
+    var up = acPoster ? nupload(base + '/storage/v1/object/posters/manual/' + Date.now() + '-' + normName(banda).replace(/ /g, '-').slice(0, 40) + '.jpg',
+      { apikey: cfg.supaKey, Authorization: 'Bearer ' + cfg.supaKey, 'x-upsert': 'false' }, acPoster.split(',')[1], 'image/jpeg')
+      .then(function (r) { var j = {}; try { j = JSON.parse(r.data); } catch (e) {} var key = j.Key || j.key; return key ? base + '/storage/v1/object/public/' + key : null; }) : Promise.resolve(null);
+    up.then(function (posterUrl) {
+      if (posterUrl) row.poster_url = posterUrl;
+      msg.textContent = 'Guardando…';
+      return nsend('POST', base + '/rest/v1/metal_conciertos', Object.assign({ Prefer: 'return=minimal' }, supaHeaders()), JSON.stringify(row));
+    }).then(function () {
+      btn.disabled = false; toast('Concierto guardado. Claude lo revisa en la mañana.', 4000); back(); loadConcerts();
+    }).catch(function (e) { btn.disabled = false; msg.textContent = 'No se pudo guardar: ' + e.message; msg.classList.add('err'); });
+  };
+
 
   /* ---------- v2.5 Tipografías del collage ----------
      Las 49 letras de la carpeta de César (fonts-user.js). Se cargan al usarse; la app recuerda cuáles usas más. */
@@ -1162,7 +1531,7 @@
   function loadConcerts() {
     $('#conc-msg').textContent = 'Cargando conciertos…'; $('#conc-msg').classList.remove('err');
     var u = cfg.supaUrl.replace(/\/$/, '') + '/rest/v1/metal_conciertos?select=*&order=primera_fecha.asc.nullslast&limit=400';
-    return Promise.all([nget(u, 'text', supaHeaders()), loadPubs()]).then(function (r) {
+    return Promise.all([nget(u, 'text', supaHeaders()), loadPubs(), loadBands()]).then(function (r) {
       var rows = JSON.parse(r[0].data);
       if (!Array.isArray(rows)) throw new Error(rows && rows.message ? rows.message : 'Respuesta inesperada');
       concerts = rows.map(function (x) { x.fechas = (x.fechas || []).slice().sort(function (a, b) { return (a.fecha || '') < (b.fecha || '') ? -1 : 1; }); return x; });
@@ -1181,11 +1550,13 @@
       '<div class="tx"><div class="nm">' + esc(c.banda) + '</div>' + (c.gira ? '<div class="bp">' + esc(c.gira) + '</div>' : '') +
       '<div class="pl">' + esc(place) + '</div><div class="bp">' + esc([c.boletera, c.promotor].filter(Boolean).join(' · ')) + '</div>' +
       pubLines(concUrl(c.id)).map(function (l) { return '<div class="pub">' + esc(l) + '</div>'; }).join('') +
-      '<button class="promo" data-promo="' + c.id + '">PROMOVER</button></div>' +
+      (c.origen === 'manual' && !c.revisado ? '<div class="manual">Manual · por revisar</div>' : '') +
+      '<div class="cbtns"><button class="promo" data-promo="' + c.id + '">PROMOVER</button>' + (bandFor(c) ? '<button class="promo alt" data-band="' + c.id + '">CARRUSEL</button>' : '') + '</div></div>' +
       (isU ? '<span class="badge">Publicado</span>' : '') + '</div>';
   }
   function bindConcCards(root) {
     $$(root + ' [data-promo]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); promote(+b.dataset.promo); }; });
+    $$(root + ' [data-band]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); openBand(+b.dataset.band); }; });
     $$(root + ' .ccard').forEach(function (c) {
       var timer = null;
       c.addEventListener('pointerdown', function () { timer = setTimeout(function () { var x = concById(+c.dataset.cid); if (x) usedSheet({ url: concUrl(x.id), name: x.banda }); }, 550); });
@@ -1242,7 +1613,7 @@
   function promote(id) {
     var c = concById(id); if (!c) return;
     var it = { kind: 'concierto', url: concUrl(c.id), img: c.poster_url || '', link: c.fuente_url || '', name: c.banda, translated: true,
-      concert: { banda: c.banda, gira: c.gira || '', tag: (c.fechas || []).length > 1 ? 'GIRA' : 'CONCIERTO', boletera: shortTickets(c.boletera), promotor: c.promotor || '', fechas: upcoming(c).length ? upcoming(c) : c.fechas || [] },
+      concert: { banda: c.banda, gira: c.gira || '', tag: (c.fechas || []).length > 1 ? 'GIRA' : 'CONCIERTO', boletera: shortTickets(c.boletera), promotor: c.promotor || '', fechas: (upcoming(c).length ? upcoming(c) : c.fechas || []).map(function (f) { return { fecha: f.fecha || '', ciudad: f.ciudad || '', lugar: f.lugar || '', boletera: f.boletera || '' }; }) },
       caption: concertCaption(c) };
     openEditor(it);
   }
@@ -1260,17 +1631,17 @@
     if (c.gira) L.push(c.gira);
     L.push('');
     L.push(fs.length > 1 ? '📅 Fechas:' : '📅 Fecha:');
+    var perDate = fs.some(function (f) { return f.boletera; });
     fs.forEach(function (f) {
-      var extra = [f.puertas ? 'puertas ' + f.puertas + ' h' : '', f.hora ? 'show ' + f.hora + ' h' : ''].filter(Boolean).join(', ');
-      L.push((fs.length > 1 ? '• ' : '') + longDate(f) + ' · ' + [f.ciudad, f.lugar].filter(Boolean).join(', ') + (extra ? ' (' + extra + ')' : ''));
+      L.push((fs.length > 1 ? '• ' : '') + longDate(f) + ' · ' + [f.ciudad, f.lugar].filter(Boolean).join(', ') + (perDate && f.boletera ? ' · Boletos en ' + f.boletera : ''));
     });
-    if (c.boletera) { L.push(''); L.push('🎟️ Boletos: ' + c.boletera); }
+    if (c.boletera && !perDate) { L.push(''); L.push('🎟️ Boletos disponibles en ' + c.boletera); }
     if (c.preventa) L.push('🗓️ ' + c.preventa);
     if (c.precios) {
       L.push(''); L.push('💲 Precios:');
       String(c.precios).split(/\s*[·|;\n]\s*/).filter(Boolean).forEach(function (p) { L.push('• ' + p.trim()); });
     }
-    if (c.promotor) { L.push(''); L.push('🎤 Presenta: ' + c.promotor); }
+    if (c.promotor) { L.push(''); L.push('🎤 Presentado por ' + c.promotor); }
     if (c.notas && !/^datos del p[oó]ster/i.test(c.notas)) { L.push(''); L.push('ℹ️ ' + c.notas); }
     return L.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
@@ -1281,16 +1652,41 @@
     L.push(''); L.push('Guarda este post y desliza para ver cada concierto.');
     return L.join('\n');
   }
+  // v2.6: todo el texto del concierto se edita (cada fecha, ciudad y lugar; textos y logos de boletos y promotor). Sin horario de puertas.
   function fillConcertBox() {
     if (!st || st.kind !== 'concierto') return;
     var c = st.concert;
+    if (c.tkLabel == null) c.tkLabel = 'BOLETOS DISPONIBLES EN'; if (c.prLabel == null) c.prLabel = 'PRESENTADO POR';
     $('#k-banda').value = c.banda || ''; $('#k-gira').value = c.gira || ''; $('#k-boletera').value = c.boletera || ''; $('#k-promotor').value = c.promotor || '';
+    $('#k-tkLabel').value = c.tkLabel; $('#k-prLabel').value = c.prLabel;
     $$('#k-tag .chip').forEach(function (b) { b.classList.toggle('on', b.dataset.tag === c.tag); });
-    $('#k-fechas').innerHTML = (c.fechas || []).map(function (f) { return esc(longDate(f) + ' · ' + [f.ciudad, f.lugar].filter(Boolean).join(', ')); }).join('<br>') || 'Sin fechas';
+    $$('#k-style .chip').forEach(function (b) { b.classList.toggle('on', b.dataset.cs === (st.cstyle || 'poster')); });
+    $('#k-tag').previousElementSibling.classList.toggle('hidden', st.cstyle !== 'clasica'); $('#k-tag').classList.toggle('hidden', st.cstyle !== 'clasica');
+    $('#k-gira').classList.toggle('hidden', st.cstyle !== 'clasica'); $('#k-gira').previousElementSibling.classList.toggle('hidden', st.cstyle !== 'clasica');
+    renderKFechas();
   }
-  ['banda', 'gira', 'boletera', 'promotor'].forEach(function (k) {
-    $('#k-' + k).oninput = function () { if (!st || !st.concert) return; st.concert[k] = this.value; if (k === 'banda') st.name = this.value; changed(); };
+  function renderKFechas() {
+    var c = st.concert, fs = c.fechas || (c.fechas = []);
+    $('#k-fechas').innerHTML = fs.map(function (f, i) {
+      return '<div class="k-fecha"><input type="date" class="inp" data-ki="' + i + '" data-kf="fecha" value="' + esc(f.fecha || '') + '">' +
+        '<input class="inp" data-ki="' + i + '" data-kf="ciudad" maxlength="60" placeholder="Ciudad" value="' + esc(f.ciudad || '') + '">' +
+        '<input class="inp" data-ki="' + i + '" data-kf="lugar" maxlength="80" placeholder="Lugar" value="' + esc(f.lugar || '') + '">' +
+        '<button class="chip sm ghost" data-krm="' + i + '" aria-label="Quitar fecha">×</button></div>';
+    }).join('') || '<span class="note">Sin fechas</span>';
+    $$('#k-fechas [data-kf]').forEach(function (inp) {
+      inp.oninput = function () { var f = st.concert.fechas[+inp.dataset.ki]; f[inp.dataset.kf] = inp.value; delete f.puertas; delete f.hora; changed(); };
+    });
+    $$('#k-fechas [data-krm]').forEach(function (b) { b.onclick = function () { st.concert.fechas.splice(+b.dataset.krm, 1); renderKFechas(); changed(); }; });
+  }
+  $('#k-add-fecha').onclick = function () { if (!st || !st.concert) return; (st.concert.fechas = st.concert.fechas || []).push({ fecha: '', ciudad: '', lugar: '' }); renderKFechas(); changed(); };
+  ['banda', 'gira', 'boletera', 'promotor', 'tkLabel', 'prLabel'].forEach(function (k) {
+    $('#k-' + k).oninput = function () {
+      if (!st || !st.concert) return; st.concert[k] = this.value; if (k === 'banda') st.name = this.value;
+      if (k === 'boletera' || k === 'promotor') { clearTimeout(this._t); this._t = setTimeout(loadCredLogos, 400); }
+      selSig = ''; changed();
+    };
   });
+  $$('#k-style .chip').forEach(function (b) { b.onclick = function () { if (!st) return; st.cstyle = b.dataset.cs; sel = null; selSig = ''; fillConcertBox(); changed(); restartLoop(); }; });
   $$('#k-tag .chip').forEach(function (b) { b.onclick = function () { if (!st || !st.concert) return; st.concert.tag = b.dataset.tag; fillConcertBox(); changed(); }; });
   // Inicio: botones POSTS / CONCIERTOS y pestañas Próximos / Calendario.
   $$('#home-seg button').forEach(function (b) {
