@@ -9,7 +9,7 @@
   var SUPA = 'https://igcwckojutmsamilsxsg.supabase.co';
   var KEY = 'sb_publishable_zculqofLqipRFoVu_T2URQ_KDGp7k-O';
   var PROXY = SUPA + '/functions/v1/mmmx-proxy';
-  var VERSION = '2.4 web';
+  var VERSION = '2.5 web';
 
   function cb(id, ok, payload, meta) { setTimeout(function () { window.__nativeCb(id, ok, payload, meta || ''); }, 0); }
   function sameSupa(url) { return url.indexOf(SUPA + '/') === 0; }
@@ -53,13 +53,20 @@
   }
 
   var videos = {}, rec = null, chunks = [], recType = '', wake = null, seq = 0;
-  function pickType() {
-    var c = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+  var audioJob = null, actx = null, asrc = null; // v2.5: audio del Reel
+  function pickType(withAudio) {
+    var c = withAudio ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      : ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
     for (var i = 0; i < c.length; i++) if (window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c[i])) return c[i];
     return '';
   }
   function extOf(type) { return type.indexOf('mp4') >= 0 ? 'mp4' : 'webm'; }
 
+  function stopAudio() {
+    try { if (asrc) asrc.stop(); } catch (e) {}
+    try { if (actx) actx.close(); } catch (e) {}
+    asrc = null; actx = null;
+  }
   window.Android = {
     liveCapture: true,
     appVersion: function () { return VERSION; },
@@ -96,14 +103,26 @@
     },
     saveImage: function (b64, name) { shareFile(b64ToBlob(b64, 'image/jpeg'), name); return 'ok'; },
 
+    /* Audio del Reel (v2.5): la app pasa el audio ya decodificado, el segundo donde empieza y cuánto dura. */
+    audioTrack: function (buf, start, dur) { audioJob = buf ? { buf: buf, start: start || 0, dur: dur } : null; return 'ok'; },
     /* Video del Reel: se graba el lienzo de la vista previa en tiempo real. */
     videoBegin: function () {
-      var cv = document.getElementById('cv');
-      recType = pickType();
+      var cv = document.getElementById('cv'), job = audioJob; audioJob = null;
+      recType = pickType(!!job);
       if (!cv.captureStream || !recType) return 'Este navegador no puede crear video. Actualiza iOS o usa Safari.';
       try {
         chunks = [];
-        rec = new MediaRecorder(cv.captureStream(30), { mimeType: recType, videoBitsPerSecond: 8000000 });
+        var stream = cv.captureStream(30);
+        if (job) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          actx = new AC(); var dest = actx.createMediaStreamDestination(), g = actx.createGain();
+          asrc = actx.createBufferSource(); asrc.buffer = job.buf; asrc.connect(g); g.connect(dest);
+          var t0 = actx.currentTime + 0.05, fade = Math.min(2, job.dur / 4);
+          g.gain.setValueAtTime(1, t0); g.gain.setValueAtTime(1, t0 + job.dur - fade); g.gain.linearRampToValueAtTime(0, t0 + job.dur);
+          asrc.start(t0, job.start, job.dur);
+          dest.stream.getAudioTracks().forEach(function (t) { stream.addTrack(t); });
+        }
+        rec = new MediaRecorder(stream, { mimeType: recType, videoBitsPerSecond: 8000000 });
         rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
         rec.start(1000);
         return 'ok';
@@ -113,7 +132,7 @@
     videoFrame: function () { return rec ? 'ok' : 'sin grabación'; },
     videoEnd: function () {
       if (!rec) return 'sin grabación';
-      var r = rec; rec = null;
+      var r = rec; rec = null; stopAudio();
       return new Promise(function (res) {
         r.onstop = function () {
           var name = 'reel-' + (++seq) + '.' + extOf(recType);
@@ -123,7 +142,7 @@
         r.stop();
       });
     },
-    videoCancel: function () { if (rec) { try { rec.onstop = null; rec.stop(); } catch (e) {} rec = null; chunks = []; } },
+    videoCancel: function () { stopAudio(); if (rec) { try { rec.onstop = null; rec.stop(); } catch (e) {} rec = null; chunks = []; } },
     saveVideo: function (name, display) {
       var b = videos[name]; if (!b) return 'No encontré el video';
       var file = display.replace(/\.mp4$/, '.' + extOf(b.type));

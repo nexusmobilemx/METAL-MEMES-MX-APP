@@ -168,3 +168,53 @@ h3 { font-family: "Oswald"; color: var(--g); font-size: 16px; letter-spacing: .6
 .seg.lock button[data-page="morfosis"] { opacity: .35; }
 .chip.frame { margin-left: auto; border-color: #fff; }
 .seg.fmt button { font-size: 13px; padding: 8px 2px; }
+
+/* v2.5: inicio Posts / Conciertos */
+.home-seg { display: flex; gap: 6px; padding: 8px 12px 0; flex: none; }
+.home-seg button { flex: 1; background: #000; color: var(--t2); border: 2px solid #2a2a2a; border-radius: 10px; padding: 10px; font-family: "Anton"; font-size: 17px; letter-spacing: 1px; }
+.home-seg button.on { color: #000; background: var(--g); border-color: var(--g); }
+#home-posts, #home-conc { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#home-posts.hidden, #home-conc.hidden { display: none; }
+.ctab { flex: 1; background: var(--s1); color: var(--t2); border: 1px solid #262626; border-radius: 999px; padding: 9px; font-family: "Oswald"; font-size: 16px; }
+.ctab.active { background: var(--g); color: #000; border-color: var(--g); }
+.conc-info { padding: 0 14px; margin: 2px 0 6px; }
+.ccard .chipd { position: absolute; left: 14px; top: 14px; background: var(--g); color: #000; font-family: "Anton"; font-size: 14px; line-height: 1; padding: 5px 6px; border-radius: 6px; text-align: center; }
+.ccard .chipd small { display: block; font-size: 10px; }
+.ccard .pl { font-size: 13px; color: var(--t); margin: 2px 0; }
+.ccard .bp { font-size: 12px; color: var(--t2); }
+.ccard .promo { margin-top: 8px; background: var(--g); color: #000; border: 0; border-radius: 8px; font-family: "Anton"; font-size: 14px; letter-spacing: 1px; padding: 7px 14px; }
+.ccard.used .promo { background: #333; color: var(--g); }
+.ccard.used { opacity: 1; }
+.cal { padding: 0 12px 20px; overflow-y: auto; flex: 1; }
+.cal.hidden { display: none; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 8px; }
+.cal-head b { font-family: "Anton"; font-size: 20px; color: var(--g); letter-spacing: 1px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal-grid .dw { text-align: center; font-family: "Oswald"; font-size: 11px; color: var(--t2); }
+.cal-grid .d { aspect-ratio: 1; background: var(--s1); border: 1px solid #222; border-radius: 8px; color: var(--t); font-family: "Oswald"; font-size: 14px; position: relative; padding: 0; }
+.cal-grid .d.today { border-color: #555; }
+.cal-grid .d.has { color: var(--g); border-color: #3b5a1a; }
+.cal-grid .d.sel { background: var(--g); color: #000; }
+.cal-grid .d i { position: absolute; left: 50%; bottom: 5px; transform: translateX(-50%); display: flex; gap: 2px; }
+.cal-grid .d i b { width: 5px; height: 5px; border-radius: 50%; background: var(--g); }
+.cal-grid .d.sel i b { background: #000; }
+#cal-day { padding: 0; overflow: visible; }
+.cal-make { width: 100%; margin-top: 10px; font-family: "Anton"; letter-spacing: 1px; }
+/* editor: concierto, títulos del collage, audio, tipografías */
+.k-fechas { font-size: 13px; color: var(--t); background: var(--s1); border-radius: 10px; padding: 8px 10px; line-height: 1.6; }
+#titles-box { margin-top: 6px; }
+#titles-box.hidden, #conc-box.hidden { display: none; }
+.trow { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.trow .inp { flex: 1; margin: 0; }
+.trow .chip { flex: none; }
+.font-btn { margin-top: 6px; }
+#b-add-title { margin-top: 10px; }
+.aud-start { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--t2); }
+.aud-start input { flex: 1; accent-color: var(--g); }
+.aud-start.hidden { display: none; }
+#aud-row .note { align-self: center; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpick-list { max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.fpick-list button { background: var(--s1); color: #fff; border: 1px solid #262626; border-radius: 10px; padding: 10px 12px; font-size: 24px; text-align: left; display: flex; justify-content: space-between; align-items: center; }
+.fpick-list button.on { border-color: var(--g); }
+.fpick-list button small { font-family: "Oswald"; font-size: 11px; color: var(--t2); margin-left: 8px; }
+.fpick-list .sec { font-family: "Oswald"; color: var(--g); font-size: 12px; letter-spacing: .5px; margin: 4px 2px 0; }

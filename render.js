@@ -348,6 +348,30 @@
     var th = Math.round((H - 3 * G) * 0.45), hw = Math.round((W - 3 * G) / 2);
     return [{ x: G, y: G, w: hw, h: th }, { x: 2 * G + hw, y: G, w: W - 3 * G - hw, h: th }, { x: G, y: 2 * G + th, w: W - 2 * G, h: H - 3 * G - th }];
   }
+  /* v2.5 Tipografías de la carpeta de César (fonts-user.js): familia 'MNF_<id>'. Las que no traen acentos se dibujan sin ellos. */
+  var USER_FONTS = (typeof window !== 'undefined' && window.MN_FONTS) || [];
+  function fontInfo(id) { for (var i = 0; i < USER_FONTS.length; i++) if (USER_FONTS[i].id === id) return USER_FONTS[i]; return null; }
+  function fontFamily(id) { return id && fontInfo(id) ? 'MNF_' + id : 'Anton'; }
+  function fontText(id, txt) {
+    var f = id && fontInfo(id);
+    if (f && f.acentos === false) txt = txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (f && f.minusculas === false) txt = txt.toUpperCase();
+    return txt;
+  }
+  function drawCollageTitle(ctx, text, fontId, cx, base, tk) {
+    var fam = fontFamily(fontId), t = fit(ctx, fontText(fontId, upper(text)), fam, 120, 60, 1000, 3);
+    beginBlock(ctx, cx, base, tk, null);
+    ctx.font = t.size + 'px "' + fam + '"'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(8, t.size * 0.14); ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+    var lh = t.size * 1.05, n = t.lines.length, maxW = 0;
+    t.lines.forEach(function (l, i) {
+      var y = base - (n - 1 - i) * lh;
+      ctx.strokeText(l, cx, y); ctx.fillText(l, cx, y);
+      maxW = Math.max(maxW, ctx.measureText(l).width);
+    });
+    ctx.restore(); ctx.textAlign = 'left';
+    return scaleRect({ x: cx - maxW / 2 - 20, y: base - (n - 1) * lh - t.size * 0.9, w: maxW + 40, h: (n - 1) * lh + t.size * 1.05 }, cx, base, tk, null);
+  }
   function renderCollage(ctx, st, assets, cfg, H, pos) {
     var kind = COLLAGES[st.collage] ? st.collage : '3', noFrame = st.frame === false, slots = collageSlots(kind, H, noFrame), imgs = assets.collage || [];
     if (!pos.slots) pos.slots = [];
@@ -366,20 +390,15 @@
     // Logo en la esquina de la foto de abajo (lado a lado: arriba a la izquierda). Se mueve y cambia de tamaño.
     var ls = kind === '2h' || kind === '1' ? slots[0] : slots[slots.length - 1];  // una foto: arriba a la izquierda
     var logo = placeLogo(ctx, assets.logoMemes, ls.x + 30, ls.y + 30, 150, 150, logoMemesFallback, pos.logo);
-    // Título blanco con borde negro, abajo al centro. Se mueve y cambia de tamaño.
-    var cx = W / 2 + pos.title.dx, base = H - (noFrame ? 0 : GUT) - 60 + pos.title.dy, tk = pos.title.s || 1;
-    var t = fit(ctx, upper(st.headline || 'Escribe el título'), 'Anton', 120, 60, 1000, 3);
-    beginBlock(ctx, cx, base, tk, null);
-    ctx.font = t.size + 'px "Anton"'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(8, t.size * 0.14); ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
-    var lh = t.size * 1.05, n = t.lines.length, maxW = 0;
-    t.lines.forEach(function (l, i) {
-      var y = base - (n - 1 - i) * lh;
-      ctx.strokeText(l, cx, y); ctx.fillText(l, cx, y);
-      maxW = Math.max(maxW, ctx.measureText(l).width);
+    // Título blanco con borde negro, abajo al centro. Se mueve y cambia de tamaño. v2.5: cada título con su tipografía.
+    var rect = drawCollageTitle(ctx, st.headline || 'Escribe el título', st.titleFont, W / 2 + pos.title.dx, H - (noFrame ? 0 : GUT) - 60 + pos.title.dy, pos.title.s || 1);
+    // Títulos extra (botón "Agregar título"): cada uno se mueve, cambia de tamaño y se quita por separado.
+    var extra = st.titles || [];
+    if (!pos.titles) pos.titles = [];
+    rect.titles = extra.map(function (tt, i) {
+      var tp = pos.titles[i] || (pos.titles[i] = { dx: 0, dy: 0, s: 1 });
+      return drawCollageTitle(ctx, tt.text || 'Título ' + (i + 2), tt.font, W / 2 + tp.dx, Math.round(H * 0.22) + i * 170 + tp.dy, tp.s || 1);
     });
-    ctx.restore(); ctx.textAlign = 'left';
-    var rect = scaleRect({ x: cx - maxW / 2 - 20, y: base - (n - 1) * lh - t.size * 0.9, w: maxW + 40, h: (n - 1) * lh + t.size * 1.05 }, cx, base, tk, null);
     rect.logo = logo; rect.slots = slots; rect.photos = photos;
     return rect;
   }
@@ -390,12 +409,232 @@
     ctx.quadraticCurveTo(x, y + h, x, y + h - r); ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
   }
 
+  /* ---------- v2.5 Conciertos ----------
+     st.concert = { banda, gira, tag, boletera, promotor, fechas: [{ fecha:'YYYY-MM-DD', ciudad, lugar, puertas, hora }] }
+     Morfosis: alineado a la izquierda, bloque de calendario verde. Memes: centrado tipo póster, franja roja. */
+  var MES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+  var MES_L = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+  var DOW = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
+  function parseDay(f) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(f || ''); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+  function dateBits(d) {
+    var dt = parseDay(d.fecha), hr = d.puertas ? 'Puertas ' + d.puertas + ' h' : d.hora ? d.hora + ' h' : '';
+    return { day: dt ? String(dt.getDate()) : '?', mon: dt ? MES[dt.getMonth()] : '', monLong: dt ? MES_L[dt.getMonth()] : '', dow: dt ? DOW[dt.getDay()] : '',
+      city: upper(d.ciudad || ''), venue: d.lugar || '', hour: hr };
+  }
+  function shrink(ctx, text, fam, start, min, maxW) {
+    var s = start; for (; s > min; s -= 2) { ctx.font = s + 'px "' + fam + '"'; if (ctx.measureText(text).width <= maxW) break; }
+    ctx.font = s + 'px "' + fam + '"'; return s;
+  }
+  function appear(a, i) { return a ? Math.max(0, Math.min(1, (a.t - 0.9 - i * 0.45) / 0.35)) : 1; } // Reel: fechas una por una
+  function concertShade(ctx, H, from) {
+    var g = ctx.createLinearGradient(0, from, 0, H);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.35, 'rgba(0,0,0,0.75)'); g.addColorStop(1, 'rgba(0,0,0,0.97)');
+    ctx.fillStyle = g; ctx.fillRect(0, from, W, H - from);
+    var t = ctx.createLinearGradient(0, 0, 0, 260); t.addColorStop(0, 'rgba(0,0,0,0.7)'); t.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = t; ctx.fillRect(0, 0, W, 260);
+  }
+  function concertData(st) {
+    var c = st.concert || {}, f = (c.fechas || []).filter(function (x) { return x && (x.fecha || x.ciudad); });
+    if (!f.length) f = [{ fecha: '', ciudad: 'Ciudad', lugar: 'Lugar' }];
+    return { band: upper(c.banda || 'Nombre de la banda'), sub: upper(c.gira || ''), tag: upper(c.tag || (f.length > 1 ? 'GIRA' : 'CONCIERTO')),
+      tickets: upper(c.boletera || ''), promo: upper(c.promotor || ''), dates: f.slice(0, st.page === 'memes' ? 6 : 5).map(dateBits) };
+  }
+
+  function renderConcertMorfosis(ctx, st, assets, H, reel, a, pos) {
+    var o = concertData(st), C = GREEN, ink = '#000', SK = -0.19;
+    var sk = function (t, x, y) { ctx.save(); ctx.translate(x, y); ctx.transform(1, 0, SK, 1, 0, 0); ctx.fillText(t, 0, 0); ctx.restore(); };
+    drawBackground(ctx, assets, 0, 0, W, H, pos.photo, a, st.bw);
+    var top = reel ? 270 : 60, bottom = reel ? H - 420 : H - 60, right = reel ? W - 170 : W - 64, L = 64;
+    var blockH = o.dates.length > 1 ? 560 + o.dates.length * 92 : 760;
+    concertShade(ctx, H, bottom - blockH - 120);
+    var logo = placeLogo(ctx, assets.logoMorfosis, L - 10, top - 20, 250, 125, logoMorfosisFallback, pos.logo);
+    // sello arriba a la derecha
+    ctx.font = '40px "Anton"'; var tw = ctx.measureText(o.tag).width + 48;
+    ctx.fillStyle = C; roundRect(ctx, right - tw, top + 6, tw, 64, 6); ctx.fill();
+    ctx.fillStyle = ink; ctx.textBaseline = 'middle'; sk(o.tag, right - tw + 24, top + 40); ctx.textBaseline = 'alphabetic';
+    // bloque inferior (se mueve y cambia de tamaño como el título)
+    var k = pos.title.s || 1, ax = L + pos.title.dx, ay = bottom + pos.title.dy;
+    beginBlock(ctx, L, bottom, 1, a); ctx.translate(pos.title.dx, pos.title.dy); ctx.translate(L, bottom); ctx.scale(k, k); ctx.translate(-L, -bottom);
+    var y = bottom;
+    if (o.tickets || o.promo) {
+      var sh = o.promo && o.tickets ? 112 : 78;
+      ctx.fillStyle = C; ctx.fillRect(L, y - sh, right - L, sh);
+      ctx.fillStyle = '#000';
+      if (o.tickets) { shrink(ctx, 'BOLETOS: ' + o.tickets, 'Anton', 44, 26, right - L - 60); sk('BOLETOS: ' + o.tickets, L + 26, y - sh + 56); }
+      if (o.promo) { shrink(ctx, 'PRESENTA: ' + o.promo, 'Oswald', 30, 20, right - L - 56); ctx.fillText('PRESENTA: ' + o.promo, L + 28, o.tickets ? y - 18 : y - 26); }
+      y -= sh + 34;
+    }
+    if (o.dates.length > 1) {
+      for (var i = o.dates.length - 1; i >= 0; i--) {
+        var d = o.dates[i], rowH = 78;
+        ctx.save(); ctx.globalAlpha = appear(reel && a, i);
+        ctx.fillStyle = C; ctx.fillRect(L, y - rowH, 190, rowH);
+        ctx.fillStyle = ink; ctx.font = '54px "Anton"'; sk(d.day, L + 18, y - 16);
+        ctx.font = '34px "Anton"'; sk(d.mon, L + 100, y - 20);
+        ctx.fillStyle = '#fff'; shrink(ctx, d.city, 'Anton', 46, 28, right - L - 250); sk(d.city, L + 220, y - 30);
+        ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '26px "Oswald"'; ctx.fillText(d.venue, L + 224, y - 2);
+        ctx.restore();
+        y -= rowH + 14;
+      }
+      y -= 20;
+    } else {
+      var d1 = o.dates[0], bh = 230;
+      ctx.save(); ctx.globalAlpha = appear(reel && a, 0);
+      ctx.fillStyle = C; ctx.fillRect(L, y - bh, 230, bh);
+      ctx.fillStyle = ink; ctx.textAlign = 'center';
+      ctx.font = '150px "Anton"'; ctx.fillText(d1.day, L + 115, y - 62);
+      ctx.font = '50px "Anton"'; ctx.fillText(d1.mon, L + 115, y - 14);
+      ctx.textAlign = 'left';
+      var mw = right - L - 300;
+      ctx.fillStyle = '#fff'; shrink(ctx, d1.city, 'Anton', 64, 34, mw); sk(d1.city, L + 266, y - 140);
+      ctx.fillStyle = C; shrink(ctx, upper(d1.venue), 'Anton', 44, 26, mw); sk(upper(d1.venue), L + 266, y - 82);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.font = '36px "Oswald"'; ctx.fillText(d1.hour, L + 268, y - 26);
+      ctx.restore();
+      y -= bh + 40;
+    }
+    if (o.sub) { ctx.fillStyle = C; shrink(ctx, o.sub, 'Anton', 56, 30, right - L - 30); sk(o.sub, L, y); y -= 74; }
+    var f = fit(ctx, o.band, 'Anton', reel ? 150 : 170, 70, right - L - 30, 2);
+    ctx.save(); ctx.globalAlpha = reel && a ? a.nameA : 1;
+    ctx.font = f.size + 'px "Anton"'; ctx.fillStyle = '#fff';
+    for (var j = f.lines.length - 1; j >= 0; j--) { sk(f.lines[j], L, y); y -= f.size * 0.98; }
+    ctx.restore();
+    ctx.restore();
+    var topY = y + f.size * 0.1;
+    var rect = scaleRect({ x: L - 10, y: topY, w: right - L + 20, h: bottom - topY }, L, bottom, k, a);
+    rect.x += pos.title.dx; rect.y += pos.title.dy;
+    rect.logo = logo; rect.photo = lastPhoto;
+    return rect;
+  }
+
+  function renderConcertMemes(ctx, st, assets, H, reel, a, pos) {
+    var o = concertData(st);
+    drawBackground(ctx, assets, 0, 0, W, H, pos.photo, a, st.bw);
+    var top = reel ? 270 : 50, bottom = reel ? H - 420 : H - 56, cx = reel ? (W - 150) / 2 : W / 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(0, 0, W, H);
+    concertShade(ctx, H, H * 0.38);
+    var logo = placeLogo(ctx, assets.logoMemes, cx - 95, top, 190, 190, logoMemesFallback, pos.logo);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff'; ctx.font = '38px "Oswald"'; ctx.fillText('— ' + o.tag + ' —', cx, logo.y + logo.h + 60);
+    var k = pos.title.s || 1;
+    beginBlock(ctx, cx, bottom, 1, a); ctx.translate(pos.title.dx, pos.title.dy); ctx.translate(cx, bottom); ctx.scale(k, k); ctx.translate(-cx, -bottom);
+    var y = bottom, maxW = reel ? W - 230 : W - 100;
+    if (o.tickets || o.promo) {
+      var line = (o.tickets ? 'BOLETOS: ' + o.tickets : '') + (o.tickets && o.promo ? '   ·   ' : '') + (o.promo ? 'PRESENTA: ' + o.promo : '');
+      ctx.fillStyle = '#fff'; ctx.fillRect(-400, y - 96, W + 800, 96);
+      ctx.fillStyle = RED; shrink(ctx, line, 'Anton', 40, 22, maxW); ctx.fillText(line, cx, y - 34);
+      y -= 96 + 36;
+    }
+    if (o.dates.length > 1) {
+      for (var i = o.dates.length - 1; i >= 0; i--) {
+        var d = o.dates[i], left = d.day + ' ' + d.mon, rt = d.city;
+        ctx.save(); ctx.globalAlpha = appear(reel && a, i);
+        var fs = shrink(ctx, left + '      ' + rt, 'Anton', 50, 28, maxW);
+        var wl = ctx.measureText(left).width, wr = ctx.measureText(rt).width, gap = 40, tot = wl + gap + wr;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = RED; ctx.fillText(left, cx - tot / 2, y);
+        ctx.fillStyle = '#fff'; ctx.fillText(rt, cx - tot / 2 + wl + gap, y);
+        ctx.textAlign = 'center'; ctx.restore();
+        y -= Math.max(56, fs + 20);
+      }
+      y -= 10;
+      ctx.fillStyle = RED; ctx.fillRect(cx - 60, y, 120, 6); y -= 40;
+    } else {
+      var d1 = o.dates[0];
+      ctx.save(); ctx.globalAlpha = appear(reel && a, 0);
+      var vl = [d1.venue, d1.hour].filter(Boolean).join(' · ');
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'; shrink(ctx, vl, 'Oswald', 38, 22, maxW); ctx.fillText(vl, cx, y); y -= 40;
+      ctx.fillStyle = RED; ctx.fillRect(-400, y - 130, W + 800, 130);
+      var dt = d1.day + ' ' + d1.mon + '  ·  ' + d1.city, fs2 = shrink(ctx, dt, 'Anton', 96, 40, maxW);
+      ctx.fillStyle = '#fff'; ctx.fillText(dt, cx, y - 65 + fs2 * 0.36);
+      ctx.restore();
+      y -= 130 + 50;
+    }
+    if (o.sub) { ctx.fillStyle = RED; shrink(ctx, o.sub, 'Anton', 50, 28, maxW); ctx.fillText(o.sub, cx, y); y -= 70; }
+    var f = fit(ctx, o.band, 'Anton', reel ? 140 : 160, 70, reel ? W - 230 : W - 120, 2);
+    ctx.save(); ctx.globalAlpha = reel && a ? a.nameA : 1;
+    ctx.font = f.size + 'px "Anton"'; ctx.lineJoin = 'round';
+    for (var j = f.lines.length - 1; j >= 0; j--) {
+      ctx.lineWidth = 14; ctx.strokeStyle = '#000'; ctx.strokeText(f.lines[j], cx, y); ctx.fillStyle = '#fff'; ctx.fillText(f.lines[j], cx, y); y -= f.size * 0.98;
+    }
+    ctx.restore();
+    ctx.restore(); ctx.textAlign = 'left';
+    var topY = y + f.size * 0.1;
+    var rect = scaleRect({ x: cx - maxW / 2, y: topY, w: maxW, h: bottom - topY }, cx, bottom, k, a);
+    rect.x += pos.title.dx; rect.y += pos.title.dy;
+    rect.logo = logo; rect.photo = lastPhoto;
+    return rect;
+  }
+
+  /* ---------- v2.5 Calendario del mes (solo post) ----------
+     st.month = { label: 'ENERO 2027', rows: [{ fecha, banda, ciudad, lugar }] } */
+  function monthRows(st) {
+    return ((st.month && st.month.rows) || []).map(function (r) {
+      var b = dateBits(r); return { day: b.day, dow: b.dow, mon: b.mon, band: upper(r.banda || ''), place: [r.ciudad, r.lugar].filter(Boolean).join(' · ') };
+    });
+  }
+  function grain(ctx, H) { for (var i = 0; i < 2500; i++) { ctx.fillStyle = 'rgba(255,255,255,' + (0.02 + (i % 7) * 0.006) + ')'; ctx.fillRect((i * 733) % W, (i * 389) % H, 2, 2); } }
+  function renderMonthMorfosis(ctx, st, assets, H, pos) {
+    var L = 64, R = W - 64, C = GREEN, rows = monthRows(st).slice(0, 10), label = upper((st.month && st.month.label) || 'MES');
+    var sk = function (t, x, y) { ctx.save(); ctx.translate(x, y); ctx.transform(1, 0, -0.19, 1, 0, 0); ctx.fillText(t, 0, 0); ctx.restore(); };
+    ctx.fillStyle = '#060608'; ctx.fillRect(0, 0, W, H);
+    var g = ctx.createRadialGradient(W * 0.8, 120, 0, W * 0.8, 120, 900);
+    g.addColorStop(0, C + '55'); g.addColorStop(1, C + '00'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    grain(ctx, H);
+    var logo = placeLogo(ctx, assets.logoMorfosis, R - 220, 46, 220, 110, logoMorfosisFallback, pos.logo);
+    ctx.fillStyle = '#fff'; ctx.font = '70px "Anton"'; sk('CONCIERTOS', L, 140);
+    ctx.fillStyle = C; shrink(ctx, label, 'Anton', 150, 80, R - L - 260); sk(label, L, 290);
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.font = '34px "Oswald"'; ctx.fillText('Metal en México · guarda la fecha', L + 4, 345);
+    var y = 400, rowH = Math.min(118, (H - 150 - y) / Math.max(1, rows.length));
+    if (!rows.length) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '40px "Oswald"'; ctx.fillText('Sin conciertos este mes', L, 480); }
+    rows.forEach(function (r, i) {
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.08)'; ctx.fillRect(L, y, R - L, rowH - 10);
+      ctx.fillStyle = C; ctx.fillRect(L, y, 150, rowH - 10);
+      ctx.fillStyle = '#000'; ctx.textAlign = 'center';
+      ctx.font = Math.round(rowH * 0.52) + 'px "Anton"'; ctx.fillText(r.day, L + 75, y + rowH * 0.55);
+      ctx.font = Math.round(rowH * 0.22) + 'px "Anton"'; ctx.fillText(r.dow, L + 75, y + rowH - 22);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fff'; shrink(ctx, r.band, 'Anton', Math.round(rowH * 0.42), 24, R - L - 220); sk(r.band, L + 180, y + rowH * 0.5);
+      ctx.fillStyle = 'rgba(255,255,255,0.75)'; shrink(ctx, r.place, 'Oswald', Math.round(rowH * 0.24), 18, R - L - 220); ctx.fillText(r.place, L + 182, y + rowH - 24);
+      y += rowH;
+    });
+    ctx.fillStyle = C; ctx.fillRect(L, H - 118, R - L, 64);
+    ctx.fillStyle = '#000'; ctx.font = '36px "Anton"'; sk('DESLIZA PARA VER CADA CONCIERTO', L + 24, H - 72);
+    ctx.beginPath(); ctx.moveTo(R - 70, H - 106); ctx.lineTo(R - 30, H - 86); ctx.lineTo(R - 70, H - 66); ctx.closePath(); ctx.fill();
+    return { x: -9999, y: -9999, w: 0, h: 0, logo: logo, month: true };
+  }
+  function renderMonthMemes(ctx, st, assets, H, pos) {
+    var L = 64, R = W - 64, rows = monthRows(st).slice(0, 10), label = upper((st.month && st.month.label) || 'MES');
+    ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, 0, W, H); grain(ctx, H);
+    var logo = placeLogo(ctx, assets.logoMemes, W / 2 - 80, 40, 160, 160, logoMemesFallback, pos.logo);
+    ctx.textAlign = 'center';
+    var y = 40 + 160 + 30;
+    ctx.fillStyle = RED; ctx.fillRect(0, y, W, 150);
+    ctx.fillStyle = '#fff'; ctx.font = '46px "Oswald"'; ctx.fillText('CONCIERTOS DE', W / 2, y + 52);
+    shrink(ctx, label, 'Anton', 84, 50, W - 120); ctx.fillText(label, W / 2, y + 132);
+    y += 190;
+    var colW = (R - L - 24) / 2, nr = Math.max(1, Math.ceil(rows.length / 2)), cardH = Math.min(190, (H - 120 - y - (nr - 1) * 22) / nr);
+    if (!rows.length) { ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '40px "Oswald"'; ctx.fillText('Sin conciertos este mes', W / 2, y + 80); }
+    rows.forEach(function (r, i) {
+      var col = i % 2, row = Math.floor(i / 2), x = L + col * (colW + 24), yy = y + row * (cardH + 22), hh = Math.min(62, cardH * 0.33);
+      if (rows.length % 2 && i === rows.length - 1) x = L + (R - L - colW) / 2; // la última sola, al centro
+      ctx.fillStyle = '#fff'; ctx.fillRect(x, yy, colW, cardH);
+      ctx.fillStyle = RED; ctx.fillRect(x, yy, colW, hh);
+      ctx.fillStyle = '#fff'; ctx.font = Math.round(hh * 0.65) + 'px "Anton"'; ctx.fillText(r.dow + ' ' + r.day + ' ' + r.mon, x + colW / 2, yy + hh * 0.74);
+      ctx.fillStyle = '#000'; shrink(ctx, r.band, 'Anton', Math.round(cardH * 0.26), 22, colW - 30); ctx.fillText(r.band, x + colW / 2, yy + hh + (cardH - hh) * 0.5);
+      ctx.fillStyle = '#444'; shrink(ctx, r.place, 'Oswald', Math.round(cardH * 0.14), 16, colW - 24); ctx.fillText(r.place, x + colW / 2, yy + cardH - (cardH - hh) * 0.18);
+    });
+    ctx.fillStyle = '#fff'; ctx.font = '36px "Oswald"'; ctx.fillText('Guarda este post y desliza para ver cada concierto', W / 2, H - 60);
+    ctx.textAlign = 'left';
+    return { x: -9999, y: -9999, w: 0, h: 0, logo: logo, month: true };
+  }
+
   function newPos() { return { photo: { x: 0, y: 0, s: 1 }, title: { dx: 0, dy: 0, s: 1 }, logo: { dx: 0, dy: 0, s: 1 } }; }
   // Clave de posiciones según página y formato (post y Reel se acomodan por separado).
   // Alto del lienzo: Reel 9:16, post 4:5 (1080x1350) o 3:4 (1080x1440); el collage puede ser 3:4 o 4:5.
   var H_45 = 1350;
   function heightOf(st) { return st.format === 'reel' ? H_REEL : (st.format === 'post45' || (st.format === 'collage' && st.colRatio === '45')) ? H_45 : H_POST; }
-  function posKey(st) { return st.format === 'collage' ? 'collage' + (st.colRatio === '45' ? '45' : '') : st.format === 'post45' ? 'p45_' + (st.page === 'memes' ? 'memes' : 'morfosis') : (st.format === 'reel' ? 'reel_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis'); }
+  function posKey(st) { if (st.kind === 'concierto' || st.kind === 'mes') return st.kind + '_' + (st.format === 'reel' ? 'reel_' : st.format === 'post45' ? 'p45_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis');
+    return st.format === 'collage' ? 'collage' + (st.colRatio === '45' ? '45' : '') : st.format === 'post45' ? 'p45_' + (st.page === 'memes' ? 'memes' : 'morfosis') : (st.format === 'reel' ? 'reel_' : '') + (st.page === 'memes' ? 'memes' : 'morfosis'); }
 
   /* Animación del Reel en el segundo t: el nombre aparece, el titular se escribe y luego todo flota. */
   // El flotado se repite exactamente cada LOOP segundos (así el video puede repetir un ciclo ya creado).
@@ -430,10 +669,13 @@
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
     lastPhoto = null;
-    var rect = st.format === 'collage' ? renderCollage(ctx, st, assets, cfg || {}, H, st.pos[key])
+    var cp = st.page === 'memes';
+    var rect = st.kind === 'concierto' && st.format !== 'collage' ? (cp ? renderConcertMemes : renderConcertMorfosis)(ctx, st, assets, H, reel, a, st.pos[key])
+      : st.kind === 'mes' ? (cp ? renderMonthMemes : renderMonthMorfosis)(ctx, st, assets, H, st.pos[key])
+      : st.format === 'collage' ? renderCollage(ctx, st, assets, cfg || {}, H, st.pos[key])
       : st.page === 'memes' ? renderMemes(ctx, st, assets, cfg || {}, H, oy, reel, a, st.pos[key])
       : renderMorfosis(ctx, st, assets, cfg || {}, H, oy, reel, a, st.pos[key]);
-    if (rect && st.format !== 'collage') rect.photo = lastPhoto;
+    if (rect && st.format !== 'collage' && !st.kind) rect.photo = lastPhoto;
     ctx.restore();
     return rect;
   }
@@ -541,7 +783,7 @@
     }
   }
 
-  var api = { W: W, H: H_POST, H_REEL: H_REEL, H_45: H_45, heightOf: heightOf, render: render, newPos: newPos, posKey: posKey, anim: anim, thumb: thumb, effect: effect, FX: FX,
+  var api = { setFonts: function (l) { USER_FONTS = l || []; }, fontFamily: fontFamily, dateBits: dateBits, MES_L: MES_L, DOW: DOW, W: W, H: H_POST, H_REEL: H_REEL, H_45: H_45, heightOf: heightOf, render: render, newPos: newPos, posKey: posKey, anim: anim, thumb: thumb, effect: effect, FX: FX,
     FILTERS: FILTERS, COLLAGES: COLLAGES, collageSlots: collageSlots, LOOP: LOOP, loopStart: loopStart, makeCanvas: typeof document !== 'undefined' ? function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; } : null };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MNRender = api;
 })(this);

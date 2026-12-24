@@ -167,7 +167,7 @@
     var from = stack.pop(), id = stack[stack.length - 1];
     if (from === 'v-edit') stopLoop();
     $$('.view').forEach(function (v) { v.classList.toggle('active', v.id === id); });
-    if (id === 'v-list') renderList();
+    if (id === 'v-list') { renderList(); if (typeof home !== 'undefined' && home === 'conc') renderConc(); }
     if (id === 'v-edit') startLoop();
     return true;
   }
@@ -342,7 +342,7 @@
       if ((tab === 'dia' && !dayItems.length) || (tab === 'vivo' && !liveItems.length)) refresh();
     };
   });
-  $('#btn-refresh').onclick = refresh;
+  $('#btn-refresh').onclick = function () { if (typeof home !== 'undefined' && home === 'conc') loadConcerts(); else refresh(); };
 
   /* ---------- Editor ---------- */
   var cv = $('#cv'), ctx = cv.getContext('2d');
@@ -364,12 +364,17 @@
     return Promise.all(ps);
   }
   function isReel() { return st && st.format === 'reel'; }
+  function isKind(k) { return st && st.kind === k; }
+  // En el Reel de concierto las fechas salen una por una: el ciclo que se repite empieza ya con todas a la vista.
+  function animText() { return st.kind === 'concierto' ? new Array(61).join('·') : st.kind === 'mes' ? '' : st.headline; }
   function isCollage() { return st && st.format === 'collage'; }
   function posNow() { var k = MNRender.posKey(st); if (!st.pos[k]) st.pos[k] = MNRender.newPos(); return st.pos[k]; }
   function changed() { ver++; draw(); }
 
   /* Fondo según el tiempo del Reel: fotos con fundido y zoom lento, o el video. */
-  function reelDur() { return (st && st.reelSecs) || 30; }
+  var audio = null; // { buf, el, url, name, start } (v2.5)
+  function audioDur() { return audio ? Math.max(1, Math.min(60, audio.buf.duration - audio.start)) : 0; }
+  function reelDur() { return audio ? audioDur() : (st && st.reelSecs) || 30; }
   function bgAt(t, a) {
     assets.photo2 = null; a.mix = 0; a.zoom1 = 1; a.zoom2 = 1;
     if (!media.length) { assets.photo = null; return; }
@@ -432,9 +437,10 @@
   function frame() {
     if (!loopOn) return;
     var dur = reelDur(), t = Math.max(0, ((performance.now() - loopT0) / 1000) % dur);
-    var a = MNRender.anim(t, st.headline); a.fx = st.fx;
+    var a = MNRender.anim(t, animText()); a.fx = st.fx;
     bgAt(t, a);
     titleRect = MNRender.render(ctx, st, assets, cfg, a); photoEdge(); gradLine();
+    if (audio && audio.el) { var want = audio.start + t; if (Math.abs(audio.el.currentTime - want) > 0.35) audio.el.currentTime = want; audio.el.volume = Math.max(0, Math.min(1, (dur - t) / Math.min(2, dur / 4))); }
     requestAnimationFrame(frame);
   }
   function startLoop() {
@@ -442,12 +448,14 @@
     loopOn = true; loopT0 = performance.now();
     var v = media[0] && media[0].kind === 'video' ? media[0].el : null;
     if (v) { v.currentTime = 0; v.play().catch(function () {}); }
+    if (audio && audio.el) { audio.el.currentTime = audio.start; audio.el.play().catch(function () {}); }
     requestAnimationFrame(frame);
   }
   function stopLoop() {
     loopOn = false;
     var v = media[0] && media[0].kind === 'video' ? media[0].el : null;
     if (v) v.pause();
+    if (audio && audio.el) audio.el.pause();
   }
 
   // Firma: la fuente y, en su propia línea después de un renglón vacío, la inicial de quien publica.
@@ -480,6 +488,8 @@
   $$('#seg-page button').forEach(function (b) { b.onclick = function () { setPage(b.dataset.page); }; });
 
   function setFormat(f) {
+    if (st.kind && f === 'collage') f = 'post';
+    if (st.kind === 'mes' && f === 'reel') f = 'post';
     st.format = f;
     $$('#seg-format button').forEach(function (b) { b.classList.toggle('on', b.dataset.format === f); });
     var col = f === 'collage';
@@ -490,9 +500,18 @@
     $('#reel-dur').classList.toggle('hidden', col);
     $('#rm-title').textContent = col ? 'Fotos del collage (2 o 3)' : 'Fondo del Reel';
     $('#seg-page').classList.toggle('lock', col);
-    $('#lbl-name').classList.toggle('hidden', col); $('#f-name').classList.toggle('hidden', col);
+    var kd = !!st.kind;
+    $('#lbl-name').classList.toggle('hidden', col || kd); $('#f-name').classList.toggle('hidden', col || kd);
+    $('#lbl-head').classList.toggle('hidden', kd); $('#f-head').classList.toggle('hidden', kd);
     $('#lbl-head').textContent = col ? 'Título del collage' : 'Titular';
+    $('#titles-box').classList.toggle('hidden', !col || kd); if (col && !kd) renderTitles();
+    $('#conc-box').classList.toggle('hidden', st.kind !== 'concierto');
+    $$('#seg-format button').forEach(function (b) {
+      var fm = b.dataset.format;
+      b.classList.toggle('hidden', (kd && fm === 'collage') || (st.kind === 'mes' && fm === 'reel'));
+    });
     if (col && st.page !== 'memes') setPage('memes');
+    if (col) loadTitleFonts();
     markCollage();
     $('#b-photo-gallery').textContent = f === 'reel' || col ? 'Fotos de galería' : 'Mi galería';
     $('#b-video-gallery').classList.toggle('hidden', f !== 'reel');
@@ -503,7 +522,10 @@
       : (f === 'reel' ? 'La vista previa se repite como quedará el Reel. Arrastra el título, el logo o la foto; con dos dedos cambias tamaño o zoom.'
         : 'Arrastra el título, el logo o la foto. Con dos dedos cambias su tamaño o el zoom de la foto.') +
         ' La línea verde marca hasta dónde llega el degradado: súbela o bájala, y desliza el círculo a los lados para la intensidad. Toca dos veces el círculo para regresarlo como estaba.';
-    renderMediaStrip(); showQuality();
+    if (st.kind === 'concierto') $('#hint').textContent = f === 'reel' ? 'La vista previa se repite como quedará el Reel: las fechas salen una por una. Arrastra el bloque de texto, el logo o la foto; con dos dedos cambias tamaño o zoom.'
+      : 'Arrastra el bloque de texto, el logo o la foto. Con dos dedos cambias su tamaño o el zoom de la foto.';
+    if (st.kind === 'mes') $('#hint').textContent = 'Calendario del mes. El logo se mueve y cambia de tamaño. Para cambiar los conciertos, regresa y elige otro mes.';
+    renderMediaStrip(); showQuality(); markAudio();
     ver++;
     stopLoop();
     if (f === 'reel') startLoop(); else draw();
@@ -628,7 +650,7 @@
         media.splice(i, 1); renderMediaStrip(); filterThumbs(); showQuality(); changed(); restartLoop();
       };
     });
-    $('#reel-dur').textContent = 'Duración: ' + Math.round(reelDur()) + ' s';
+    $('#reel-dur').textContent = 'Duración: ' + Math.round(reelDur()) + ' s' + (audio ? ' (la da el audio)' : '');
   }
 
   function busy(on, txt) { var b = $('#cv-busy'); b.textContent = txt || 'Cargando foto…'; b.classList.toggle('hidden', !on); }
@@ -669,18 +691,28 @@
     clearVideo(); media = []; lastExport = null; ver++; $('#q-badge').classList.add('hidden');
     st = { page: st ? st.page : 'morfosis', format: st ? st.format : 'post', bw: st ? st.bw : '',
       reelSecs: st ? st.reelSecs || 30 : 30, fx: st ? st.fx || '' : '', collage: st ? st.collage || '3' : '3', frame: st ? st.frame !== false : true, colRatio: st ? st.colRatio || '' : '',
-      name: it.name || '', headline: it.headline || '', pos: {} };
+      name: it.name || '', headline: it.headline || '', pos: {},
+      kind: it.kind || '', concert: it.concert ? JSON.parse(JSON.stringify(it.concert)) : null, month: it.month || null,
+      titleFont: st ? st.titleFont || '' : '', titles: [] };
+    if (st.kind) st.name = it.kind === 'concierto' ? it.concert.banda || '' : 'Conciertos ' + ((it.month && it.month.label) || '');
     $('#f-name').value = st.name; $('#f-head').value = st.headline; $('#f-cap').value = it.caption || '';
     $('#orig').textContent = it.translated ? '' : 'Esta noticia viene en inglés. Escribe el titular y el caption en español, o pídeselos a Claude.';
     $('#b-copy-orig').classList.toggle('hidden', it.translated);
-    $('#b-photo-news').classList.toggle('hidden', !!it.blank); $('#b-open').classList.toggle('hidden', !!it.blank);
+    $('#b-photo-news').classList.toggle('hidden', !!it.blank || it.kind === 'mes' || (it.kind === 'concierto' && !it.img));
+    $('#b-photo-news').textContent = it.kind === 'concierto' ? 'Póster' : 'Foto de la nota';
+    $('#b-open').classList.toggle('hidden', !!it.blank || !!it.kind && !it.link);
+    $('#b-open').textContent = it.kind ? 'Ver liga del concierto' : 'Ver nota original';
+    $('#b-copy-orig').classList.toggle('hidden', it.translated || !!it.kind);
+    fillConcertBox();
     usedBar();
     show('v-edit');
     $('.edit-scroll').scrollTop = 0;
     var F0 = st.bw && MNRender.FILTERS[st.bw]; fltMode = F0 && F0.color ? 'color' : 'bn'; buildFilters();
     if (!$('#fx-row .chip')) buildReelOptions();
     setPage(st.page); setBw(st.bw); setFormat(st.format); filterThumbs(); markReelOptions();
-    if (it.blank) { toast('Nota en blanco: escribe el texto y elige una foto de tu galería o de la búsqueda.', 4000); }
+    if (it.kind === 'mes') { /* sin foto */ }
+    else if (it.kind === 'concierto') { if (it.img) setPhotoFromUrl(it.img).catch(function () { toast('No pude bajar el póster. Elige una foto de tu galería o de la búsqueda.', 4000); }); }
+    else if (it.blank) { toast('Nota en blanco: escribe el texto y elige una foto de tu galería o de la búsqueda.', 4000); }
     else if (it.img && it.translated) setPhotoFromUrl(it.img).catch(function () { newsPhoto(); });
     else newsPhoto();
   }
@@ -695,9 +727,9 @@
   $('#f-head').oninput = function () { st.headline = this.value; changed(); };
   $('#f-cap').oninput = function () { ver++; };
   $('#btn-back').onclick = function () { stopLoop(); back(); };
-  $('#b-photo-news').onclick = newsPhoto;
+  $('#b-photo-news').onclick = function () { if (st && st.kind === 'concierto') { if (current.img) setPhotoFromUrl(current.img).catch(function () { toast('No pude bajar el póster.'); }); } else newsPhoto(); };
   $('#b-reset').onclick = function () { st.pos[MNRender.posKey(st)] = MNRender.newPos(); changed(); };
-  $('#b-open').onclick = function () { if (current) A ? A.openUrl(current.url) : window.open(current.url); };
+  $('#b-open').onclick = function () { var u = current && (current.link || current.url); if (u && /^https?:/.test(u)) A ? A.openUrl(u) : window.open(u); };
   $('#b-copy-orig').onclick = function () { if (current) { copy(current.orig || current.headline); toast('Título original copiado'); } };
   function copy(t) { if (A) A.copy(t); else if (navigator.clipboard) navigator.clipboard.writeText(t); }
 
@@ -736,7 +768,18 @@
   var pts = {}, gesture = null;
   function toCanvas(e) { var r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; }
   function inRect(t, p, m) { return t && p.x >= t.x - m && p.x <= t.x + t.w + m && p.y >= t.y - m && p.y <= t.y + t.h + m; }
-  function inTitle(p) { return inRect(titleRect, p, 30); }
+  // v2.5: títulos extra del collage (el de encima gana). -1 = título principal, null = ninguno.
+  function titleHit(p) {
+    var ts = titleRect && titleRect.titles;
+    if (ts) for (var i = ts.length - 1; i >= 0; i--) if (inRect(ts[i], p, 24)) return i;
+    return inRect(titleRect, p, 30) ? -1 : null;
+  }
+  function inTitle(p) { return titleHit(p) !== null; }
+  function tp(pos, ti) {
+    if (ti == null || ti < 0) return pos.title;
+    if (!pos.titles) pos.titles = [];
+    return pos.titles[ti] || (pos.titles[ti] = { dx: 0, dy: 0, s: 1 });
+  }
   function inLogo(p) { return !inTitle(p) && inRect(titleRect && titleRect.logo, p, 20); }
   function lp(pos) { if (!pos.logo) pos.logo = { dx: 0, dy: 0, s: 1 }; return pos.logo; }
   // Collage: recuadro de foto bajo el dedo.
@@ -770,20 +813,23 @@
       }
       gesture = gh === 'handle' ? { mode: 'grad', axis: null, sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }
         : gh === 'line' ? { mode: 'grad', axis: 'y', sx: p.x, sy: p.y, oy: g.y, ogi: g.gi, min: g.min, max: g.max }
-        : inTitle(p) ? { mode: 'title', sx: p.x, sy: p.y, ox: pos.title.dx, oy: pos.title.dy }
+        : inTitle(p) ? (function (ti) { return { mode: 'title', ti: ti, sx: p.x, sy: p.y, ox: tp(pos, ti).dx, oy: tp(pos, ti).dy }; })(titleHit(p))
         : inLogo(p) ? { mode: 'logo', sx: p.x, sy: p.y, ox: lp(pos).dx, oy: lp(pos).dy }
         : si >= 0 ? { mode: 'slot', i: si, sx: p.x, sy: p.y, ox: sp(pos, si).x, oy: sp(pos, si).y }
-        : isCollage() ? null
+        : isCollage() || isKind('mes') ? null
         : { mode: 'photo', sx: p.x, sy: p.y, ox: pos.photo.x, oy: pos.photo.y };
     } else if (ids.length === 2) {
       var a = pts[ids[0]], b = pts[ids[1]], mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       var sj = gesture && gesture.mode === 'slot' ? gesture.i : slotAt(mid);
       if (gesture && gesture.mode === 'grad') {
         // con un segundo dedo sobre la línea no hace nada más
-      } else if (inTitle(mid) || inTitle(a) || inTitle(b)) {
-        gesture = { mode: 'pinchTitle', d: dist(a, b), s: pos.title.s || 1, ox: pos.title.dx, oy: pos.title.dy, cx: mid.x, cy: mid.y };
+      } else if ((gesture && gesture.mode === 'title') || inTitle(mid) || inTitle(a) || inTitle(b)) {
+        var ti = gesture && gesture.mode === 'title' ? gesture.ti : [mid, a, b].map(titleHit).filter(function (x) { return x !== null; })[0], T = tp(pos, ti);
+        gesture = { mode: 'pinchTitle', ti: ti, d: dist(a, b), s: T.s || 1, ox: T.dx, oy: T.dy, cx: mid.x, cy: mid.y };
       } else if (inLogo(mid) || inLogo(a) || inLogo(b) || (gesture && gesture.mode === 'logo')) {
         gesture = { mode: 'pinchLogo', d: dist(a, b), s: lp(pos).s || 1, ox: lp(pos).dx, oy: lp(pos).dy, cx: mid.x, cy: mid.y };
+      } else if (isKind('mes')) {
+        gesture = null;
       } else if (isCollage()) {
         gesture = sj >= 0 ? { mode: 'pinchSlot', i: sj, d: dist(a, b), s: sp(pos, sj).s || 1, ox: sp(pos, sj).x, oy: sp(pos, sj).y, cx: mid.x, cy: mid.y } : null;
       } else {
@@ -807,7 +853,7 @@
       s1.s = Math.max(0.5, Math.min(6, gesture.s * dist(u1, u2) / gesture.d));
       s1.x = gesture.ox + ((u1.x + u2.x) / 2 - gesture.cx); s1.y = gesture.oy + ((u1.y + u2.y) / 2 - gesture.cy);
     } else if (gesture.mode === 'title' && ids.length === 1) {
-      var p = pts[ids[0]]; pos.title.dx = gesture.ox + p.x - gesture.sx; pos.title.dy = gesture.oy + p.y - gesture.sy;
+      var p = pts[ids[0]], T0 = tp(pos, gesture.ti); T0.dx = gesture.ox + p.x - gesture.sx; T0.dy = gesture.oy + p.y - gesture.sy;
     } else if (gesture.mode === 'logo' && ids.length === 1) {
       var l = pts[ids[0]]; lp(pos).dx = gesture.ox + l.x - gesture.sx; lp(pos).dy = gesture.oy + l.y - gesture.sy;
     } else if (gesture.mode === 'pinchLogo' && ids.length >= 2) {
@@ -821,9 +867,9 @@
       pos.photo.s = Math.max(0.5, Math.min(6, gesture.s * k));
       pos.photo.x = gesture.ox + ((a.x + b.x) / 2 - gesture.cx); pos.photo.y = gesture.oy + ((a.y + b.y) / 2 - gesture.cy);
     } else if (gesture.mode === 'pinchTitle' && ids.length >= 2) {
-      var c1 = pts[ids[0]], c2 = pts[ids[1]];
-      pos.title.s = Math.max(0.5, Math.min(2.2, gesture.s * dist(c1, c2) / gesture.d));
-      pos.title.dx = gesture.ox + ((c1.x + c2.x) / 2 - gesture.cx); pos.title.dy = gesture.oy + ((c1.y + c2.y) / 2 - gesture.cy);
+      var c1 = pts[ids[0]], c2 = pts[ids[1]], T1 = tp(pos, gesture.ti);
+      T1.s = Math.max(0.4, Math.min(2.6, gesture.s * dist(c1, c2) / gesture.d));
+      T1.dx = gesture.ox + ((c1.x + c2.x) / 2 - gesture.cx); T1.dy = gesture.oy + ((c1.y + c2.y) / 2 - gesture.cy);
     }
     changed();
   });
@@ -833,10 +879,10 @@
     if (ids.length === 1) {
       var p = pts[ids[0]], pos = posNow();
       gesture = gesture && gesture.mode === 'grad' ? gesture
-        : gesture && gesture.mode === 'pinchTitle' ? { mode: 'title', sx: p.x, sy: p.y, ox: pos.title.dx, oy: pos.title.dy }
+        : gesture && gesture.mode === 'pinchTitle' ? { mode: 'title', ti: gesture.ti, sx: p.x, sy: p.y, ox: tp(pos, gesture.ti).dx, oy: tp(pos, gesture.ti).dy }
         : gesture && gesture.mode === 'pinchLogo' ? { mode: 'logo', sx: p.x, sy: p.y, ox: lp(pos).dx, oy: lp(pos).dy }
         : gesture && gesture.mode === 'pinchSlot' ? { mode: 'slot', i: gesture.i, sx: p.x, sy: p.y, ox: sp(pos, gesture.i).x, oy: sp(pos, gesture.i).y }
-        : isCollage() ? null
+        : isCollage() || isKind('mes') ? null
         : { mode: 'photo', sx: p.x, sy: p.y, ox: pos.photo.x, oy: pos.photo.y };
     }
     else if (!ids.length) { gesture = null; changed(); }
@@ -863,13 +909,15 @@
     if (A.keepScreen) A.keepScreen(true);
     var fps = 30, dur = reelDur(), total = Math.round(dur * fps), t0 = Date.now();
     var v = media[0] && media[0].kind === 'video' ? media[0].el : null;
+    var ar = sendAudio(dur);
+    if (ar !== 'ok') { exporting = false; $('#v-edit').classList.remove('exporting'); if (A.keepScreen) A.keepScreen(false); startLoop(); return Promise.reject(new Error(ar)); }
     var r = A.videoBegin(MNRender.W, MNRender.H_REEL, fps);
     function done() { exporting = false; $('#v-edit').classList.remove('exporting'); expOverlay(false); if (A.keepScreen) A.keepScreen(false); startLoop(); }
     if (r !== 'ok') { done(); return Promise.reject(new Error(r)); }
     // Con una sola foto, el flotado se repite cada LOOP s: se crea la entrada y un ciclo, y el resto se repite ya codificado.
     var draw = total;
     if (!v && media.length <= 1 && A.videoLoop) {
-      var S = Math.ceil(MNRender.loopStart(st.headline) * fps), Lf = Math.round(MNRender.LOOP * fps), margin = Math.round(fps * 1.2);
+      var S = Math.ceil(MNRender.loopStart(animText()) * fps), Lf = Math.round(MNRender.LOOP * fps), margin = Math.round(fps * 1.2);
       if (S + Lf + margin < total && A.videoLoop(S, Lf, total) === 'ok') draw = S + Lf + margin;
     }
     var i = 0, live = !!A.liveCapture, liveT0 = performance.now();
@@ -883,7 +931,7 @@
           return end.slice(3);
         });
       }
-      var t = i / fps, a = MNRender.anim(t, st.headline); a.fx = st.fx;
+      var t = i / fps, a = MNRender.anim(t, animText()); a.fx = st.fx;
       var vd = v ? (v.duration || dur) : 0;
       // En la web el video se graba en tiempo real: el fondo de video corre solo y cada cuadro espera su momento.
       return (v && !live ? seekVideo(v, Math.min(t % vd, vd - 0.05)) : Promise.resolve()).then(function () {
@@ -931,7 +979,7 @@
     ], true);
     return true;
   }
-  function needsBg(what) { return media.length || confirm('El ' + what + ' no tiene foto. ¿Seguir así?'); }
+  function needsBg(what) { return isKind('mes') || media.length || confirm('El ' + what + ' no tiene foto. ¿Seguir así?'); }
 
   $('#b-save').onclick = function () {
     if (exporting) return;
@@ -974,6 +1022,288 @@
     } else { copy(cap); toast('Caption copiado'); }
     noteShared();
   };
+
+  /* ---------- v2.5 Tipografías del collage ----------
+     Las 49 letras de la carpeta de César (fonts-user.js). Se cargan al usarse; la app recuerda cuáles usas más. */
+  var FONTS = window.MN_FONTS || [], fontLoad = {};
+  function fontById(id) { for (var i = 0; i < FONTS.length; i++) if (FONTS[i].id === id) return FONTS[i]; return null; }
+  function fontName(id) { var f = fontById(id); return f ? f.name : 'Anton'; }
+  function ensureFont(id) {
+    var f = fontById(id); if (!f) return Promise.resolve();
+    if (!fontLoad[id]) fontLoad[id] = new FontFace('MNF_' + id, 'url("' + f.file + '")').load().then(function (ff) { document.fonts.add(ff); }).catch(function () {});
+    return fontLoad[id];
+  }
+  function fontUse() { try { return JSON.parse(localStorage.getItem('mn_fontuse') || '{}'); } catch (e) { return {}; } }
+  function countFont(id) { var u = fontUse(), k = id || 'anton'; u[k] = (u[k] || 0) + 1; try { localStorage.setItem('mn_fontuse', JSON.stringify(u)); } catch (e) {} }
+  // Más usadas primero; luego Anton y las demás por nombre.
+  function fontOrder() {
+    var u = fontUse(), all = [{ id: '', name: 'Anton' }].concat(FONTS);
+    return all.slice().sort(function (a, b) {
+      var d = (u[b.id || 'anton'] || 0) - (u[a.id || 'anton'] || 0); if (d) return d;
+      if (!a.id) return -1; if (!b.id) return 1;
+      return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
+    });
+  }
+  function pickFont(cur, done) {
+    var u = fontUse(), list = fontOrder(), el = $('#fpick-list'), used = list.filter(function (f) { return u[f.id || 'anton']; });
+    var row = function (f) {
+      var info = fontById(f.id), tags = [];
+      if (info && info.acentos === false) tags.push('sin acentos');
+      if (info && info.numeros === false) tags.push('sin números');
+      return '<button data-id="' + esc(f.id) + '"' + ((cur || '') === f.id ? ' class="on"' : '') + ' style="font-family:\'' + (f.id ? 'MNF_' + f.id : 'Anton') + '\'">' +
+        esc(f.name) + (tags.length ? '<small>' + tags.join(' · ') + '</small>' : '') + '</button>';
+    };
+    el.innerHTML = (used.length ? '<div class="sec">MÁS USADAS</div>' + used.map(row).join('') + '<div class="sec">TODAS</div>' : '') +
+      list.filter(function (f) { return !used.length || !u[f.id || 'anton']; }).map(row).join('');
+    FONTS.forEach(function (f) { ensureFont(f.id); });
+    $$('#fpick-list button').forEach(function (b) {
+      b.onclick = function () { var id = b.dataset.id; $('#fpick').classList.add('hidden'); countFont(id); ensureFont(id).then(function () { done(id); }); };
+    });
+    $('#fpick-cancel').onclick = function () { $('#fpick').classList.add('hidden'); };
+    $('#fpick').classList.remove('hidden'); el.scrollTop = 0;
+  }
+  function loadTitleFonts() {
+    var ids = [st.titleFont].concat((st.titles || []).map(function (t) { return t.font; })).filter(Boolean);
+    return Promise.all(ids.map(ensureFont)).then(function () { changed(); });
+  }
+  // Títulos extra del collage: cada uno con su texto, su letra y un botón para quitarlo.
+  function renderTitles() {
+    $('#t0-font').textContent = 'Letra: ' + fontName(st.titleFont);
+    $('#titles-list').innerHTML = (st.titles || []).map(function (t, i) {
+      return '<div class="trow"><input class="inp" data-ti="' + i + '" maxlength="120" placeholder="Título ' + (i + 2) + '" value="' + esc(t.text) + '">' +
+        '<button class="chip sm" data-tf="' + i + '">' + esc(fontName(t.font)) + '</button><button class="chip sm ghost" data-tr="' + i + '" aria-label="Quitar título">×</button></div>';
+    }).join('');
+    $$('#titles-list [data-ti]').forEach(function (inp) { inp.oninput = function () { st.titles[+inp.dataset.ti].text = inp.value; changed(); }; });
+    $$('#titles-list [data-tf]').forEach(function (b) {
+      b.onclick = function () { var i = +b.dataset.tf; pickFont(st.titles[i].font, function (id) { st.titles[i].font = id; renderTitles(); changed(); }); };
+    });
+    $$('#titles-list [data-tr]').forEach(function (b) {
+      b.onclick = function () { var i = +b.dataset.tr; st.titles.splice(i, 1); var p = posNow(); if (p.titles) p.titles.splice(i, 1); renderTitles(); changed(); };
+    });
+    $('#b-add-title').classList.toggle('hidden', (st.titles || []).length >= 5);
+  }
+  $('#t0-font').onclick = function () { pickFont(st.titleFont, function (id) { st.titleFont = id; renderTitles(); changed(); }); };
+  $('#b-add-title').onclick = function () {
+    if (!st.titles) st.titles = [];
+    if (st.titles.length >= 5) return;
+    st.titles.push({ text: '', font: st.titleFont || '' });
+    renderTitles(); changed();
+    var ins = $$('#titles-list [data-ti]'); if (ins.length) ins[ins.length - 1].focus();
+  };
+
+  /* ---------- v2.5 Audio del Reel ----------
+     mp3, m4a o wav del teléfono. El video dura lo que el audio (máximo 1 min) desde el segundo elegido, y se desvanece al final. */
+  function fmtSec(x) { x = Math.max(0, Math.round(x)); return Math.floor(x / 60) + ':' + ('0' + x % 60).slice(-2); }
+  function markAudio() {
+    var on = !!audio;
+    $('#aud-name').textContent = on ? audio.name : 'Sin audio: el Reel va sin sonido';
+    $('#b-audio').textContent = on ? 'Cambiar audio' : 'Agregar audio';
+    $('#aud-rm').classList.toggle('hidden', !on);
+    $('#aud-start-row').classList.toggle('hidden', !on);
+    $$('#dur-row .chip').forEach(function (b) { b.disabled = on; b.style.opacity = on ? '.35' : ''; });
+    if (on) {
+      var mx = Math.max(0, Math.floor(audio.buf.duration - 3));
+      $('#aud-start').max = mx; $('#aud-start').value = Math.min(audio.start, mx);
+      $('#aud-start-v').textContent = fmtSec(audio.start) + ' · dura ' + Math.round(audioDur()) + ' s';
+    }
+    if ($('#media-list')) $('#reel-dur').textContent = 'Duración: ' + Math.round(reelDur()) + ' s' + (on ? ' (la da el audio)' : '');
+  }
+  function clearAudio() { if (audio) { try { audio.el.pause(); URL.revokeObjectURL(audio.url); } catch (e) {} } audio = null; }
+  $('#b-audio').onclick = function () { $('#file-audio').click(); };
+  $('#aud-rm').onclick = function () { clearAudio(); markAudio(); ver++; restartLoop(); };
+  $('#aud-start').oninput = function () { if (!audio) return; audio.start = +this.value; markAudio(); ver++; };
+  $('#aud-start').onchange = function () { restartLoop(); };
+  $('#file-audio').onchange = function () {
+    var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { toast('Este teléfono no puede leer audio aquí.'); return; }
+    busy(true, 'Leyendo el audio…');
+    f.arrayBuffer().then(function (ab) {
+      var ac = new AC();
+      return new Promise(function (res, rej) { ac.decodeAudioData(ab, res, rej); }).then(function (buf) { try { ac.close(); } catch (e) {} return buf; });
+    }).then(function (buf) {
+      busy(false); clearAudio();
+      var url = URL.createObjectURL(f), el = new Audio(url); el.preload = 'auto';
+      audio = { buf: buf, el: el, url: url, name: f.name.replace(/\.[^.]+$/, ''), start: 0 };
+      markAudio(); renderMediaStrip(); ver++; restartLoop();
+      toast('Audio listo: el Reel durará ' + Math.round(audioDur()) + ' s', 3000);
+    }).catch(function () { busy(false); toast('No pude leer ese audio. Prueba con un mp3, m4a o wav.', 4000); });
+  };
+  // Recorta el audio (desde el segundo elegido), lo desvanece al final y lo manda al teléfono antes de crear el video.
+  function sendAudio(dur) {
+    if (!A) return 'ok';
+    if (A.audioTrack) { A.audioTrack(audio ? audio.buf : null, audio ? audio.start : 0, dur); return 'ok'; } // versión web
+    if (!A.audioBegin) return audio ? 'Esta versión de la app no puede poner audio. Instala la 2.5.' : 'ok';
+    var rate = 44100, ch = 2, r = A.audioBegin(rate, ch);
+    if (r !== 'ok' || !audio) return r;
+    var b = audio.buf, n = Math.floor(dur * rate), out = new Int16Array(n * ch), k = b.sampleRate / rate;
+    var c0 = b.getChannelData(0), c1 = b.numberOfChannels > 1 ? b.getChannelData(1) : c0, s0 = Math.floor(audio.start * b.sampleRate);
+    var fade = Math.min(2, dur / 4) * rate;
+    for (var i = 0; i < n; i++) {
+      var j = s0 + Math.floor(i * k), g = i > n - fade ? (n - i) / fade : 1;
+      var l = (c0[j] || 0) * g, rr = (c1[j] || 0) * g;
+      out[i * 2] = Math.max(-1, Math.min(1, l)) * 32767; out[i * 2 + 1] = Math.max(-1, Math.min(1, rr)) * 32767;
+    }
+    var bytes = new Uint8Array(out.buffer), CH = 3 * 65536;
+    for (var o = 0; o < bytes.length; o += CH) {
+      var part = bytes.subarray(o, Math.min(bytes.length, o + CH)), bin = '';
+      for (var q = 0; q < part.length; q += 8192) bin += String.fromCharCode.apply(null, part.subarray(q, q + 8192));
+      var res = A.audioChunk(btoa(bin)); if (res !== 'ok') return res;
+    }
+    return 'ok';
+  }
+
+  /* ---------- v2.5 Conciertos (se cargan solos desde Supabase: metal_conciertos) ---------- */
+  var home = 'posts', ctab = 'prox', concerts = [], concLoaded = false, calMonth = null, calSel = null;
+  var MES_L = MNRender.MES_L, DOW_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+  function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function concUrl(id) { return 'concierto:' + id; }
+  function upcoming(c) { var t = todayStr(); return (c.fechas || []).filter(function (f) { return (f.fecha || '') >= t; }); }
+  function loadConcerts() {
+    $('#conc-msg').textContent = 'Cargando conciertos…'; $('#conc-msg').classList.remove('err');
+    var u = cfg.supaUrl.replace(/\/$/, '') + '/rest/v1/metal_conciertos?select=*&order=primera_fecha.asc.nullslast&limit=400';
+    return Promise.all([nget(u, 'text', supaHeaders()), loadPubs()]).then(function (r) {
+      var rows = JSON.parse(r[0].data);
+      if (!Array.isArray(rows)) throw new Error(rows && rows.message ? rows.message : 'Respuesta inesperada');
+      concerts = rows.map(function (x) { x.fechas = (x.fechas || []).slice().sort(function (a, b) { return (a.fecha || '') < (b.fecha || '') ? -1 : 1; }); return x; });
+      concLoaded = true;
+      $('#conc-msg').textContent = '';
+      renderConc();
+    }).catch(function (e) { $('#conc-msg').textContent = 'No pude leer los conciertos: ' + e.message; $('#conc-msg').classList.add('err'); });
+  }
+  function concCard(c, onlyDay) {
+    var up = upcoming(c), f0 = onlyDay ? (c.fechas || []).filter(function (f) { return f.fecha === onlyDay; })[0] : up[0] || (c.fechas || [])[0] || {};
+    var b = MNRender.dateBits(f0 || {}), many = (c.fechas || []).length > 1, isU = isPub(concUrl(c.id));
+    var place = many && !onlyDay ? (c.fechas.length + ' fechas · ' + c.fechas.map(function (f) { return f.ciudad; }).filter(Boolean).slice(0, 3).join(', ') + (c.fechas.length > 3 ? '…' : '')) : [f0.ciudad, f0.lugar].filter(Boolean).join(' · ');
+    return '<div class="card ccard' + (isU ? ' used' : '') + '" data-cid="' + c.id + '">' +
+      (c.poster_url ? '<img loading="lazy" src="' + esc(c.poster_url) + '" onerror="this.outerHTML=\'<div class=noimg></div>\'">' : '<div class="noimg"></div>') +
+      '<div class="chipd">' + esc(b.day) + '<small>' + esc(b.mon) + '</small></div>' +
+      '<div class="tx"><div class="nm">' + esc(c.banda) + '</div>' + (c.gira ? '<div class="bp">' + esc(c.gira) + '</div>' : '') +
+      '<div class="pl">' + esc(place) + '</div><div class="bp">' + esc([c.boletera, c.promotor].filter(Boolean).join(' · ')) + '</div>' +
+      pubLines(concUrl(c.id)).map(function (l) { return '<div class="pub">' + esc(l) + '</div>'; }).join('') +
+      '<button class="promo" data-promo="' + c.id + '">PROMOVER</button></div>' +
+      (isU ? '<span class="badge">Publicado</span>' : '') + '</div>';
+  }
+  function bindConcCards(root) {
+    $$(root + ' [data-promo]').forEach(function (b) { b.onclick = function (e) { e.stopPropagation(); promote(+b.dataset.promo); }; });
+    $$(root + ' .ccard').forEach(function (c) {
+      var timer = null;
+      c.addEventListener('pointerdown', function () { timer = setTimeout(function () { var x = concById(+c.dataset.cid); if (x) usedSheet({ url: concUrl(x.id), name: x.banda }); }, 550); });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { c.addEventListener(ev, function () { clearTimeout(timer); }); });
+      c.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+  }
+  function concById(id) { return concerts.filter(function (c) { return c.id === id; })[0]; }
+  function renderConc() {
+    $('#conc-list').classList.toggle('hidden', ctab !== 'prox');
+    $('#cal').classList.toggle('hidden', ctab !== 'cal');
+    if (ctab === 'prox') {
+      var list = concerts.filter(function (c) { return upcoming(c).length; });
+      $('#conc-list').innerHTML = list.length ? list.map(function (c) { return concCard(c); }).join('') : (concLoaded ? '<p class="empty">Todavía no hay conciertos próximos. Mándale a Claude las ligas o los pósters.</p>' : '');
+      bindConcCards('#conc-list');
+    } else renderCal();
+  }
+  function eventsOn(day) {
+    var out = []; concerts.forEach(function (c) { (c.fechas || []).forEach(function (f) { if (f.fecha === day) out.push(c); }); }); return out;
+  }
+  function renderCal() {
+    if (!calMonth) { var n = new Date(); calMonth = { y: n.getFullYear(), m: n.getMonth() }; var nx = concerts.map(upcoming).filter(function (u) { return u.length; }).map(function (u) { return u[0].fecha; }).sort()[0]; if (nx && !concerts.some(function (c) { return (c.fechas || []).some(function (f) { return (f.fecha || '').slice(0, 7) === todayStr().slice(0, 7); }); })) { calMonth = { y: +nx.slice(0, 4), m: +nx.slice(5, 7) - 1 }; } }
+    var y = calMonth.y, m = calMonth.m, first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate(), t = todayStr();
+    $('#cal-title').textContent = MES_L[m] + ' ' + y;
+    var h = ['D', 'L', 'M', 'M', 'J', 'V', 'S'].map(function (d) { return '<div class="dw">' + d + '</div>'; }).join('');
+    for (var i = 0; i < first; i++) h += '<div></div>';
+    for (var d = 1; d <= days; d++) {
+      var ds = y + '-' + ('0' + (m + 1)).slice(-2) + '-' + ('0' + d).slice(-2), ev = eventsOn(ds);
+      h += '<button class="d' + (ev.length ? ' has' : '') + (ds === t ? ' today' : '') + (ds === calSel ? ' sel' : '') + '" data-day="' + ds + '">' + d +
+        (ev.length ? '<i>' + ev.slice(0, 3).map(function () { return '<b></b>'; }).join('') + '</i>' : '') + '</button>';
+    }
+    $('#cal-grid').innerHTML = h;
+    $$('#cal-grid [data-day]').forEach(function (b) { b.onclick = function () { calSel = b.dataset.day; renderCal(); }; });
+    var sel = calSel && calSel.slice(0, 7) === y + '-' + ('0' + (m + 1)).slice(-2) ? calSel : null, evs = sel ? eventsOn(sel) : [];
+    $('#cal-day').innerHTML = sel ? (evs.length ? evs.map(function (c) { return concCard(c, sel); }).join('') : '<p class="empty">Sin conciertos ese día.</p>') : '';
+    bindConcCards('#cal-day');
+    $('#cal-hint').classList.toggle('hidden', !!sel);
+    $('#cal-make').disabled = !monthRowsOf(y, m).length; $('#cal-make').style.opacity = monthRowsOf(y, m).length ? '' : '.4';
+  }
+  $('#cal-prev').onclick = function () { calMonth.m--; if (calMonth.m < 0) { calMonth.m = 11; calMonth.y--; } renderCal(); };
+  $('#cal-next').onclick = function () { calMonth.m++; if (calMonth.m > 11) { calMonth.m = 0; calMonth.y++; } renderCal(); };
+  function monthRowsOf(y, m) {
+    var pre = y + '-' + ('0' + (m + 1)).slice(-2), rows = [];
+    concerts.forEach(function (c) { (c.fechas || []).forEach(function (f) { if ((f.fecha || '').slice(0, 7) === pre) rows.push({ fecha: f.fecha, banda: c.banda, ciudad: shortCity(f.ciudad), lugar: f.lugar }); }); });
+    return rows.sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; });
+  }
+  function shortCity(c) { return /^ciudad de m[eé]xico$/i.test((c || '').trim()) ? 'CDMX' : c || ''; }
+  $('#cal-make').onclick = function () {
+    var y = calMonth.y, m = calMonth.m, rows = monthRowsOf(y, m); if (!rows.length) return;
+    var label = MES_L[m] + ' ' + y, it = { kind: 'mes', url: 'mes:' + y + '-' + ('0' + (m + 1)).slice(-2), month: { label: label, rows: rows }, translated: true, caption: monthCaption(label, rows) };
+    if (st && st.format === 'reel') st.format = 'post';
+    openEditor(it);
+  };
+  function promote(id) {
+    var c = concById(id); if (!c) return;
+    var it = { kind: 'concierto', url: concUrl(c.id), img: c.poster_url || '', link: c.fuente_url || '', name: c.banda, translated: true,
+      concert: { banda: c.banda, gira: c.gira || '', tag: (c.fechas || []).length > 1 ? 'GIRA' : 'CONCIERTO', boletera: shortTickets(c.boletera), promotor: c.promotor || '', fechas: upcoming(c).length ? upcoming(c) : c.fechas || [] },
+      caption: concertCaption(c) };
+    openEditor(it);
+  }
+  // En la imagen la boletera va corta ("FunTicket y taquilla del Foro…" → "FunTicket"); el caption lleva el texto completo.
+  function shortTickets(b) { return String(b || '').split(/\s+y\s+|,|\//)[0].trim(); }
+  function longDate(f) {
+    var d = f && /^(\d{4})-(\d{2})-(\d{2})/.exec(f.fecha || ''); if (!d) return '';
+    var dt = new Date(+d[1], +d[2] - 1, +d[3]);
+    return DOW_L[dt.getDay()].charAt(0).toUpperCase() + DOW_L[dt.getDay()].slice(1) + ' ' + dt.getDate() + ' de ' + MES_L[dt.getMonth()].toLowerCase() + ' de ' + dt.getFullYear();
+  }
+  // Caption automático del concierto: fechas, boletos, precios por zona y promotor.
+  function concertCaption(c) {
+    var fs = upcoming(c).length ? upcoming(c) : c.fechas || [], L = [];
+    L.push('🤘 ' + upper(c.banda) + (fs.length > 1 ? ' llega de gira a México' : ' en concierto'));
+    if (c.gira) L.push(c.gira);
+    L.push('');
+    L.push(fs.length > 1 ? '📅 Fechas:' : '📅 Fecha:');
+    fs.forEach(function (f) {
+      var extra = [f.puertas ? 'puertas ' + f.puertas + ' h' : '', f.hora ? 'show ' + f.hora + ' h' : ''].filter(Boolean).join(', ');
+      L.push((fs.length > 1 ? '• ' : '') + longDate(f) + ' · ' + [f.ciudad, f.lugar].filter(Boolean).join(', ') + (extra ? ' (' + extra + ')' : ''));
+    });
+    if (c.boletera) { L.push(''); L.push('🎟️ Boletos: ' + c.boletera); }
+    if (c.preventa) L.push('🗓️ ' + c.preventa);
+    if (c.precios) {
+      L.push(''); L.push('💲 Precios:');
+      String(c.precios).split(/\s*[·|;\n]\s*/).filter(Boolean).forEach(function (p) { L.push('• ' + p.trim()); });
+    }
+    if (c.promotor) { L.push(''); L.push('🎤 Presenta: ' + c.promotor); }
+    if (c.notas && !/^datos del p[oó]ster/i.test(c.notas)) { L.push(''); L.push('ℹ️ ' + c.notas); }
+    return L.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function upper(x) { return String(x || '').toLocaleUpperCase('es-MX'); }
+  function monthCaption(label, rows) {
+    var L = ['🤘 Conciertos de metal en México · ' + label.charAt(0) + label.slice(1).toLowerCase(), ''];
+    rows.forEach(function (r) { var b = MNRender.dateBits(r); L.push('• ' + b.day + ' ' + b.mon.toLowerCase() + ' · ' + r.banda + ' · ' + [r.ciudad, r.lugar].filter(Boolean).join(', ')); });
+    L.push(''); L.push('Guarda este post y desliza para ver cada concierto.');
+    return L.join('\n');
+  }
+  function fillConcertBox() {
+    if (!st || st.kind !== 'concierto') return;
+    var c = st.concert;
+    $('#k-banda').value = c.banda || ''; $('#k-gira').value = c.gira || ''; $('#k-boletera').value = c.boletera || ''; $('#k-promotor').value = c.promotor || '';
+    $$('#k-tag .chip').forEach(function (b) { b.classList.toggle('on', b.dataset.tag === c.tag); });
+    $('#k-fechas').innerHTML = (c.fechas || []).map(function (f) { return esc(longDate(f) + ' · ' + [f.ciudad, f.lugar].filter(Boolean).join(', ')); }).join('<br>') || 'Sin fechas';
+  }
+  ['banda', 'gira', 'boletera', 'promotor'].forEach(function (k) {
+    $('#k-' + k).oninput = function () { if (!st || !st.concert) return; st.concert[k] = this.value; if (k === 'banda') st.name = this.value; changed(); };
+  });
+  $$('#k-tag .chip').forEach(function (b) { b.onclick = function () { if (!st || !st.concert) return; st.concert.tag = b.dataset.tag; fillConcertBox(); changed(); }; });
+  // Inicio: botones POSTS / CONCIERTOS y pestañas Próximos / Calendario.
+  $$('#home-seg button').forEach(function (b) {
+    b.onclick = function () {
+      home = b.dataset.home;
+      $$('#home-seg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      $('#home-posts').classList.toggle('hidden', home !== 'posts'); $('#home-conc').classList.toggle('hidden', home !== 'conc');
+      if (home === 'conc') { if (!concLoaded) loadConcerts(); else renderConc(); }
+    };
+  });
+  $$('.ctab').forEach(function (b) {
+    b.onclick = function () { ctab = b.dataset.ctab; $$('.ctab').forEach(function (x) { x.classList.toggle('active', x === b); }); renderConc(); };
+  });
 
   /* ---------- Buscador de imágenes ---------- */
   function decodeEntities(s) { var t = document.createElement('textarea'); t.innerHTML = s; return t.value; }
