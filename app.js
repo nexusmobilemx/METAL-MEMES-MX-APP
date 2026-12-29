@@ -568,14 +568,17 @@
   $('#flt-toggle').onclick = function () { pickMode('bn'); };
   $('#flt-color').onclick = function () { pickMode('color'); };
   function filterThumbs() {
-    var src = media[0] ? (media[0].kind === 'video' ? media[0].el : media[0].img) : null;
+    var src = st && st.kind === 'banda' ? bandImg() : media[0] ? (media[0].kind === 'video' ? media[0].el : media[0].img) : null;
     $$('#filters .flt').forEach(function (b) {
       var c = b.querySelector('canvas'); MNRender.thumb(c.getContext('2d'), src, c.width, c.height, b.dataset.f);
       b.classList.toggle('on', (st.bw || '') === b.dataset.f);
     });
   }
+  // v2.7: en el carrusel cada slide puede llevar su filtro; si no se elige, toma el del primero.
+  function slideBwOf(n) { var b = st.slideBw || []; return b[n - 1] != null ? b[n - 1] : b[0] || ''; }
   function setBw(f) {
     st.bw = f || '';
+    if (st.kind === 'banda' && st.slideBw) st.slideBw[(st.slide || 1) - 1] = st.bw;
     $$('#filters .flt').forEach(function (b) { b.classList.toggle('on', st.bw === b.dataset.f); });
     changed();
   }
@@ -694,7 +697,8 @@
       name: it.name || '', headline: it.headline || '', pos: {},
       kind: it.kind || '', concert: it.concert ? JSON.parse(JSON.stringify(it.concert)) : null, month: it.month || null,
       titleFont: st ? st.titleFont || '' : '', titles: [], cstyle: st ? st.cstyle || 'poster' : 'poster',
-      band: it.band || null, slide: 1, slideMedia: [null, null, null, null, null], sig: '' };
+      band: it.band || null, slide: 1, slideMedia: [null, null, null, null, null], slideBw: ['', null, null, null, null], sig: '' };
+    if (st.kind === 'banda') st.bw = ''; // v2.7: el carrusel abre sin filtro
     sel = null; selSig = ''; bandBase = null;
     if (st.kind) st.name = it.kind === 'concierto' ? it.concert.banda || '' : it.kind === 'banda' ? it.name || '' : 'Conciertos ' + ((it.month && it.month.label) || '');
     $('#f-name').value = st.name; $('#f-head').value = st.headline; $('#f-cap').value = it.caption || '';
@@ -710,7 +714,7 @@
     usedBar();
     show('v-edit');
     $('.edit-scroll').scrollTop = 0;
-    var F0 = st.bw && MNRender.FILTERS[st.bw]; fltMode = F0 && F0.color ? 'color' : 'bn'; buildFilters();
+    var F0 = st.bw && MNRender.FILTERS[st.bw]; fltMode = F0 && F0.color ? 'color' : 'bn'; $('#filters').classList.add('closed'); buildFilters(); // v2.7: filtros ocultos al abrir
     if (!$('#fx-row .chip')) buildReelOptions();
     setPage(st.page); setBw(st.bw); setFormat(st.format); filterThumbs(); markReelOptions();
     if (it.kind === 'mes') { /* sin foto */ }
@@ -948,6 +952,7 @@
     $('#sel-chips').innerHTML = keys.map(function (k) { return '<button class="chip sm sel-' + selKind(k) + (k === sel ? ' on' : '') + '" data-sel="' + k + '">' + esc(selName(k)) + '</button>'; }).join('');
     $$('#sel-chips [data-sel]').forEach(function (b) { b.onclick = function () { setSel(b.dataset.sel === sel ? null : b.dataset.sel); }; });
     $('#sel-crop').classList.toggle('hidden', !cropIndex());
+    $('#sel-enh').classList.toggle('hidden', !cropIndex());
     $('#sel-center').textContent = sel ? 'Centrar ' + selName(sel).toLowerCase() : 'Centrar';
     $('#sel-done').classList.toggle('hidden', !sel);
   }
@@ -1036,6 +1041,180 @@
     loadImg(c.toDataURL('image/jpeg', 0.95)).then(function (im) { m.orig = orig; m.img = im; m.crop = rr; m.cropRatio = ratio; afterCrop(); toast('Foto recortada'); });
   };
   function afterCrop() { var pos = posNow(); if (sel === 'photo') pos.photo = { x: 0, y: 0, s: 1 }; else if (/^slot/.test(sel)) pos.slots[+sel.slice(4)] = { x: 0, y: 0, s: 1 }; renderMediaStrip(); showQuality(); filterThumbs(); selSig = ''; changed(); restartLoop(); }
+
+  /* v2.7: Mejorar foto. Ampliar x2 con IA (modelo ESRGAN que corre en el teléfono, sin internet), Enfoque y Quitar ruido.
+     El resultado reemplaza la foto elegida; "Original" regresa la foto como estaba antes de mejorarla. */
+  var enh = null, aiP = null, AI_MAX = 1500;
+  function loadAI() {
+    if (aiP) return aiP;
+    aiP = new Promise(function (res, rej) {
+      if (window.tf) { res(); return; }
+      var s = document.createElement('script'); s.src = 'ai/tf.min.js';
+      s.onload = function () { res(); }; s.onerror = function () { rej(new Error('No pude cargar la IA')); };
+      document.head.appendChild(s);
+    }).then(function () { return window.tf.setBackend('webgl').catch(function () { return false; }); })
+      .then(function (ok) { return ok ? true : window.tf.setBackend('cpu'); })
+      .then(function () { return window.tf.ready(); })
+      .then(function () { return window.tf.loadLayersModel('ai/esrgan-x2/model.json'); });
+    aiP.catch(function () { aiP = null; });
+    return aiP;
+  }
+  function imgWH(img) { return { w: img.naturalWidth || img.width, h: img.naturalHeight || img.height }; }
+  function canvasOf(img, w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); return c; }
+  // Amplía x2 por partes de 128 px (con 8 px de margen para que no se noten las uniones) para no pedir mucha memoria.
+  function aiUpscale(src, onProg) {
+    return loadAI().then(function (model) {
+      var tf = window.tf, d = imgWH(src), out = document.createElement('canvas'); out.width = d.w * 2; out.height = d.h * 2;
+      var ox = out.getContext('2d'), sx = canvasOf(src, d.w, d.h).getContext('2d'), T = 128, M = 8, tiles = [], i = 0;
+      for (var y = 0; y < d.h; y += T) for (var x = 0; x < d.w; x += T) tiles.push([x, y]);
+      return new Promise(function (res, rej) {
+        function step() {
+          if (enh && enh.cancelled) { rej(new Error('cancelado')); return; }
+          if (i >= tiles.length) { res(out); return; }
+          try {
+            var x = tiles[i][0], y = tiles[i][1];
+            var x0 = Math.max(0, x - M), y0 = Math.max(0, y - M), x1 = Math.min(d.w, x + T + M), y1 = Math.min(d.h, y + T + M);
+            var id = sx.getImageData(x0, y0, x1 - x0, y1 - y0);
+            var t = tf.tidy(function () { return model.predict(tf.browser.fromPixels(id).toFloat().expandDims(0)).squeeze().clipByValue(0, 255).toInt(); });
+            tf.browser.toPixels(t).then(function (arr) {
+              t.dispose();
+              var tw = (x1 - x0) * 2, th = (y1 - y0) * 2, tc = document.createElement('canvas'); tc.width = tw; tc.height = th;
+              tc.getContext('2d').putImageData(new ImageData(arr, tw, th), 0, 0);
+              var cw = Math.min(T, d.w - x) * 2, ch = Math.min(T, d.h - y) * 2;
+              ox.drawImage(tc, (x - x0) * 2, (y - y0) * 2, cw, ch, x * 2, y * 2, cw, ch);
+              i++; if (onProg) onProg(i / tiles.length); setTimeout(step, 0);
+            }).catch(rej);
+          } catch (e) { rej(e); }
+        }
+        step();
+      });
+    });
+  }
+  // Desenfoque rápido (tres pasadas de caja) sobre los canales RGB; se usa para quitar ruido y para el enfoque.
+  function boxBlur(src, w, h, r) {
+    var a = new Float32Array(w * h * 3), b = new Float32Array(w * h * 3), i, x, y, c;
+    for (i = 0, x = 0; i < src.length; i += 4, x += 3) { a[x] = src[i]; a[x + 1] = src[i + 1]; a[x + 2] = src[i + 2]; }
+    r = Math.max(1, Math.round(r));
+    for (var pass = 0; pass < 3; pass++) {
+      for (y = 0; y < h; y++) for (c = 0; c < 3; c++) { // horizontal a -> b
+        var row = y * w * 3, acc = 0, n = 2 * r + 1;
+        for (x = -r; x <= r; x++) acc += a[row + Math.min(w - 1, Math.max(0, x)) * 3 + c];
+        for (x = 0; x < w; x++) {
+          b[row + x * 3 + c] = acc / n;
+          acc += a[row + Math.min(w - 1, x + r + 1) * 3 + c] - a[row + Math.max(0, x - r) * 3 + c];
+        }
+      }
+      for (x = 0; x < w; x++) for (c = 0; c < 3; c++) { // vertical b -> a
+        var acc2 = 0, n2 = 2 * r + 1;
+        for (y = -r; y <= r; y++) acc2 += b[Math.min(h - 1, Math.max(0, y)) * w * 3 + x * 3 + c];
+        for (y = 0; y < h; y++) {
+          a[y * w * 3 + x * 3 + c] = acc2 / n2;
+          acc2 += b[Math.min(h - 1, y + r + 1) * w * 3 + x * 3 + c] - b[Math.max(0, y - r) * w * 3 + x * 3 + c];
+        }
+      }
+    }
+    return a;
+  }
+  // Quitar ruido: mezcla con la versión suavizada solo donde hay poca diferencia (respeta los bordes). Enfoque: máscara de enfoque.
+  function enhPixels(srcC, sharp, denoise) {
+    var w = srcC.width, h = srcC.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+    var x = c.getContext('2d'); x.drawImage(srcC, 0, 0);
+    if (!sharp && !denoise) return c;
+    var img = x.getImageData(0, 0, w, h), d = img.data, i, j, k;
+    if (denoise > 0) {
+      var bl = boxBlur(d, w, h, 1 + denoise * 1.5);
+      for (i = 0, j = 0; i < d.length; i += 4, j += 3) {
+        var df = Math.abs(d[i] - bl[j]) + Math.abs(d[i + 1] - bl[j + 1]) + Math.abs(d[i + 2] - bl[j + 2]);
+        var wg = denoise * Math.exp(-df / 40);
+        for (k = 0; k < 3; k++) d[i + k] = d[i + k] + (bl[j + k] - d[i + k]) * wg;
+      }
+    }
+    if (sharp > 0) {
+      var b2 = boxBlur(d, w, h, Math.max(1, Math.round(Math.max(w, h) / 1400))), amt = sharp * 1.4;
+      for (i = 0, j = 0; i < d.length; i += 4, j += 3) for (k = 0; k < 3; k++) d[i + k] = d[i + k] + (d[i + k] - b2[j + k]) * amt;
+    }
+    x.putImageData(img, 0, 0);
+    return c;
+  }
+  function enhBusy(t) { var b = $('#enh-busy'); b.classList.toggle('hidden', !t); if (t) b.textContent = t; }
+  function openEnh(m) {
+    var src = m.img, d = imgWH(src), canUp = Math.max(d.w, d.h) <= AI_MAX;
+    enh = { m: m, src: src, d: d, up: canUp, canUp: canUp, upC: null, split: 0.5, cancelled: false, sh: 0.4, dn: 0.3 };
+    $('#enh').classList.remove('hidden');
+    $('#enh-sh').value = 40; $('#enh-dn').value = 30; $('#enh-sh-v').textContent = '40%'; $('#enh-dn-v').textContent = '30%';
+    $('#enh-orig').classList.toggle('hidden', !m.beforeEnh);
+    enhSwitch();
+    requestAnimationFrame(function () { enhSize(); enhRefresh(); });
+  }
+  function enhSwitch() {
+    var b = $('#enh-up'), d = enh.d; b.disabled = !enh.canUp; b.classList.toggle('on', enh.up && enh.canUp);
+    $('#enh-size').textContent = enh.canUp ? d.w + '×' + d.h + (enh.up ? ' → ' + d.w * 2 + '×' + d.h * 2 : '') + ' · en el teléfono, sin internet'
+      : 'La foto ya es grande (' + d.w + '×' + d.h + '): solo enfoque y quitar ruido.';
+  }
+  function enhSize() {
+    var c = $('#enh-cv'), stage = $('.enh-stage'), sw = stage.clientWidth || 360, sh = stage.clientHeight || 420;
+    var k = Math.min(sw / enh.d.w, sh / enh.d.h); c.width = Math.max(1, Math.round(enh.d.w * k)); c.height = Math.max(1, Math.round(enh.d.h * k));
+    c.style.width = c.width + 'px'; c.style.height = c.height + 'px';
+    enh.before = canvasOf(enh.src, c.width, c.height);
+  }
+  var enhT = null;
+  function enhRefresh() { clearTimeout(enhT); enhT = setTimeout(enhPreview, 180); }
+  function enhPreview() {
+    if (!enh) return;
+    var need = enh.up && enh.canUp && !enh.upC;
+    var go = need ? (enhBusy('Ampliando con IA… 0%'), aiUpscale(enh.src, function (p) { enhBusy('Ampliando con IA… ' + Math.round(p * 100) + '%'); }).then(function (c) { if (enh) enh.upC = c; }))
+      : Promise.resolve();
+    go.then(function () {
+      if (!enh) return;
+      var base = enh.up && enh.upC ? enh.upC : enh.src, c = $('#enh-cv'), bd = imgWH(base);
+      var pk = Math.min(1, 1200 / Math.max(bd.w, bd.h)), mid = canvasOf(base, Math.round(bd.w * pk), Math.round(bd.h * pk));
+      enh.after = canvasOf(enhPixels(mid, enh.sh, enh.dn), c.width, c.height);
+      enhBusy(''); enhDraw();
+    }).catch(function (e) {
+      if (window.console) console.warn('Mejorar foto:', e && e.message);
+      if (!enh || enh.cancelled) return;
+      enhBusy(''); enh.up = false; enh.canUp = false; enhSwitch(); toast('No pude ampliar con IA en este teléfono. Quedan enfoque y quitar ruido.', 4500); enhRefresh();
+    });
+  }
+  function enhDraw() {
+    var c = $('#enh-cv'), x = c.getContext('2d'), sx = Math.round(c.width * enh.split);
+    x.drawImage(enh.before, 0, 0);
+    if (enh.after) { x.save(); x.beginPath(); x.rect(sx, 0, c.width - sx, c.height); x.clip(); x.drawImage(enh.after, 0, 0); x.restore(); }
+    x.fillStyle = '#fff'; x.fillRect(sx - 1, 0, 3, c.height);
+    x.beginPath(); x.arc(sx, c.height / 2, 18, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#000'; x.font = 'bold 16px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('‹ ›', sx, c.height / 2 + 1);
+  }
+  (function enhGestures() {
+    var c = $('#enh-cv'), on = false;
+    function at(e) { var b = c.getBoundingClientRect(); enh.split = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)); enhDraw(); }
+    c.addEventListener('pointerdown', function (e) { if (!enh) return; on = true; c.setPointerCapture(e.pointerId); at(e); });
+    c.addEventListener('pointermove', function (e) { if (on && enh) at(e); });
+    ['pointerup', 'pointercancel'].forEach(function (ev) { c.addEventListener(ev, function () { on = false; }); });
+  })();
+  $('#enh-up').onclick = function () { if (!enh || !enh.canUp) return; enh.up = !enh.up; enhSwitch(); enhRefresh(); };
+  $('#enh-sh').oninput = function () { if (!enh) return; enh.sh = this.value / 100; $('#enh-sh-v').textContent = this.value + '%'; enhRefresh(); };
+  $('#enh-dn').oninput = function () { if (!enh) return; enh.dn = this.value / 100; $('#enh-dn-v').textContent = this.value + '%'; enhRefresh(); };
+  function closeEnh() { if (enh) enh.cancelled = true; $('#enh').classList.add('hidden'); enh = null; enhBusy(''); }
+  $('#enh-cancel').onclick = closeEnh;
+  $('#enh-orig').onclick = function () {
+    if (!enh) return; var m = enh.m; if (m.beforeEnh) { m.img = m.beforeEnh; m.beforeEnh = null; }
+    closeEnh(); afterCrop(); toast('Foto como estaba');
+  };
+  $('#enh-apply').onclick = function () {
+    var E = enh; if (!E) return;
+    var go = E.up && E.canUp && !E.upC ? (enhBusy('Ampliando con IA…'), aiUpscale(E.src, function (p) { enhBusy('Ampliando con IA… ' + Math.round(p * 100) + '%'); }).then(function (c) { E.upC = c; })) : Promise.resolve();
+    go.then(function () {
+      enhBusy('Aplicando…');
+      return new Promise(function (r) { setTimeout(r, 30); });
+    }).then(function () {
+      var base = E.up && E.upC ? E.upC : canvasOf(E.src, E.d.w, E.d.h), res = enhPixels(base, E.sh, E.dn), m = E.m, prev = m.img;
+      return loadImg(res.toDataURL('image/jpeg', 0.95)).then(function (im) {
+        if (!m.beforeEnh) m.beforeEnh = prev; m.img = im;
+        closeEnh(); afterCrop(); toast(E.up && E.upC ? 'Foto mejorada: ' + im.width + '×' + im.height : 'Foto mejorada');
+      });
+    }).catch(function () { if (enh) { enhBusy(''); toast('No pude mejorar la foto. Intenta sin ampliar.', 4000); } });
+  };
+  $('#sel-enh').onclick = function () { var m = cropIndex(); if (m) openEnh(m); };
 
   /* Guardar y compartir */
   function jpegB64(noDraw) { staticBg(); MNRender.render(ctx, st, assets, cfg); var b = cv.toDataURL('image/jpeg', 0.95).split(',')[1]; if (!noDraw) draw(); return b; } // la vista previa vuelve con la línea
@@ -1303,17 +1482,26 @@
     for (var j = 0; j < bands.length; j++) if (normName(bands[j].banda) === normName(c.banda)) return bands[j];
     return null;
   }
+  // v2.7: siglas de ciudad para el renglón de varias fechas
+  var CITY_AB = { 'ciudad de mexico': 'CDMX', 'cdmx': 'CDMX', 'guadalajara': 'GDL', 'zapopan': 'GDL', 'monterrey': 'MTY', 'san pedro garza garcia': 'MTY', 'san luis potosi': 'SLP',
+    'queretaro': 'QRO', 'santiago de queretaro': 'QRO', 'puebla': 'PUE', 'cholula': 'PUE', 'aguascalientes': 'AGS', 'tijuana': 'TIJ', 'leon': 'LEÓN', 'merida': 'MÉRIDA', 'toluca': 'TOLUCA' };
+  function cityAb(c) { var k = String(c || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); return CITY_AB[k] || String(c || '').toUpperCase(); }
   function bandConcertLine(c) {
-    var up = upcoming(c), fs = up.length ? up : c.fechas || [];
-    if (!fs.length) return { l: '', s: '' };
-    var l = 'EN MÉXICO: ' + fs.map(function (f) { var b = MNRender.dateBits(f); return b.day + ' ' + b.mon + ' · ' + shortCity(f.ciudad).toUpperCase(); }).slice(0, 3).join(' / ');
+    var up = upcoming(c), fs = up.length ? up : [];
+    if (!fs.length) return { l: '', s: '', lines: [] }; // solo fechas próximas
+    var l, prevMon = '';
+    if (fs.length === 1) { var b0 = MNRender.dateBits(fs[0]); l = 'EN MÉXICO: ' + b0.day + ' ' + b0.mon + ' · ' + shortCity(fs[0].ciudad).toUpperCase(); }
+    else l = 'EN MÉXICO: ' + fs.slice(0, 6).map(function (f) { var b = MNRender.dateBits(f), t = (b.mon !== prevMon ? b.day + ' ' + b.mon : b.day) + ' ' + cityAb(f.ciudad); prevMon = b.mon; return t; }).join(' / ');
+    var tk = c.boletera ? 'Boletos: ' + c.boletera : '', pr = c.promotor ? (/presenta/i.test(c.promotor) ? c.promotor : 'Presenta: ' + c.promotor) : '';
+    var cred = [tk, pr].filter(Boolean).join(' · ');
+    var lines = fs.length === 1 ? [fs[0].lugar || '', cred] : [cred];
     var s = [fs.length === 1 ? fs[0].lugar : '', c.boletera ? 'Boletos: ' + shortTickets(c.boletera) : ''].filter(Boolean).join(' · ');
-    return { l: l, s: s };
+    return { l: l, s: s, lines: lines.filter(Boolean) };
   }
   function openBand(cid) {
     var c = concById(cid), b = c && bandFor(c); if (!b) return;
     var D = JSON.parse(JSON.stringify(b.datos || {})), cl = bandConcertLine(c);
-    if (cl.l) { D.concierto = cl.l; D.concierto_sub = cl.s; }
+    if (cl.l) { D.concierto = cl.l; D.concierto_sub = cl.s; D.concierto_lineas = cl.lines; }
     var cap = [(D.banda || '') + ': perfil de la banda', D.linea || '', '', 'Desliza para conocer su origen, sus integrantes, su discografía y datos curiosos.'];
     if (cl.l) cap.push('', '🤘 ' + cl.l.replace('EN MÉXICO: ', 'En México: ') + (cl.s ? ' · ' + cl.s : ''));
     openEditor({ kind: 'banda', url: 'banda:' + b.id, name: D.banda, band: D, img: c.poster_url || '', translated: true, caption: cap.join('\n') });
@@ -1321,12 +1509,13 @@
   function bandImg() { var m = st.slideMedia && st.slideMedia[(st.slide || 1) - 1]; return m ? m.img : bandBase ? bandBase.img : null; }
   function renderSlides() {
     $('#slide-row').innerHTML = [1, 2, 3, 4, 5].map(function (n) { return '<button class="chip sm' + (n === st.slide ? ' on' : '') + '" data-slide="' + n + '">' + n + ' · ' + ['Portada', 'Origen', 'Miembros', 'Discos', 'Datos'][n - 1] + '</button>'; }).join('');
-    $$('#slide-row [data-slide]').forEach(function (b) { b.onclick = function () { st.slide = +b.dataset.slide; sel = null; selSig = ''; renderSlides(); renderSelBar(); showQuality(); changed(); }; });
+    $$('#slide-row [data-slide]').forEach(function (b) { b.onclick = function () { st.slide = +b.dataset.slide; st.bw = slideBwOf(st.slide); sel = null; selSig = ''; renderSlides(); renderSelBar(); showQuality(); var F1 = st.bw && MNRender.FILTERS[st.bw]; if (F1) fltMode = F1.color ? 'color' : 'bn'; buildFilters(); filterThumbs(); changed(); }; });
   }
   function bandJpegs() {
     var cur = st.slide, out = [];
-    for (var n = 1; n <= 5; n++) { st.slide = n; out.push(jpegB64(true)); }
-    st.slide = cur; draw(); return out;
+    var curBw = st.bw;
+    for (var n = 1; n <= 5; n++) { st.slide = n; st.bw = slideBwOf(n); out.push(jpegB64(true)); }
+    st.slide = cur; st.bw = curBw; draw(); return out;
   }
 
   /* ---------- v2.6 Carga manual de conciertos ----------
@@ -1737,7 +1926,9 @@
   }
   $('#b-photo-search').onclick = function () {
     var q = (st.name || st.headline || 'metal') + (st.name ? ' live' : '');
-    if (A && A.openImageSearch) { A.openImageSearch(q); return; } // Google Imágenes dentro de la app
+    if (A && A.isWeb && A.openImageSearch) { // v2.7: en la web, elegir entre verticales HD o todas
+      showSheet('Buscar imágenes', [{ label: 'Verticales en alta calidad', primary: true, fn: function () { A.openImageSearch(q, false); } }, { label: 'Todas las imágenes', fn: function () { A.openImageSearch(q, true); } }]); return; }
+    if (A && A.openImageSearch) { A.openImageSearch(q); return; } // Google Imágenes dentro de la app (verticales HD; botón "Todas")
     $('#s-q').value = q;
     show('v-search'); runSearch();
   };

@@ -262,3 +262,22 @@ h3 { font-family: "Oswald"; color: var(--g); font-size: 16px; letter-spacing: .6
 .ac-fecha .inp[data-f="lugar"] { margin-top: 8px; }
 .ac-fecha .ac-rm { margin-top: 8px; }
 #slide-box { margin: 6px 0; }
+
+/* v2.7 Mejorar foto */
+.chip.sel-enh { border-color: #8DFF1F; color: #8DFF1F; }
+.enh-stage { position: relative; }
+.enh-stage canvas { touch-action: none; max-width: 100%; }
+.enh-tag { position: absolute; top: 8px; font-family: "Anton"; font-size: 15px; padding: 3px 10px; background: rgba(0,0,0,.65); color: #fff; }
+.enh-tag.l { left: 8px; } .enh-tag.r { right: 8px; color: #8DFF1F; }
+.enh-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.55); color: #8DFF1F; font-family: "Anton"; font-size: 22px; }
+.enh-busy.hidden { display: none; }
+.enh-card { background: #151515; border-radius: 12px; padding: 10px 14px; }
+.enh-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.enh-row b { font-family: "Anton"; font-weight: normal; font-size: 18px; color: #fff; }
+.enh-row span { font-family: "Anton"; font-size: 18px; color: #8DFF1F; }
+.enh-sub { color: #9a9a9a; font-size: 13px; margin-top: 2px; }
+.enh-sw { width: 54px; height: 30px; border-radius: 15px; border: 0; background: #444; position: relative; padding: 0; flex: none; }
+.enh-sw i { position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%; background: #111; transition: left .15s; }
+.enh-sw.on { background: #8DFF1F; } .enh-sw.on i { left: 28px; }
+.enh-sw:disabled { opacity: .4; }
+.enh-sl input[type=range] { width: 100%; accent-color: #8DFF1F; }

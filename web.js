@@ -9,7 +9,7 @@
   var SUPA = 'https://igcwckojutmsamilsxsg.supabase.co';
   var KEY = 'sb_publishable_zculqofLqipRFoVu_T2URQ_KDGp7k-O';
   var PROXY = SUPA + '/functions/v1/mmmx-proxy';
-  var VERSION = '2.6 web';
+  var VERSION = '2.7 web';
 
   function cb(id, ok, payload, meta) { setTimeout(function () { window.__nativeCb(id, ok, payload, meta || ''); }, 0); }
   function sameSupa(url) { return url.indexOf(SUPA + '/') === 0; }
@@ -89,7 +89,7 @@
     copy: function (t) { copyText(t); },
     openUrl: function (u) { window.open(u, '_blank', 'noopener'); },
     // Google Imágenes en otra pestaña: se guarda la foto y se elige desde la galería.
-    openImageSearch: function (q) { window.open('https://www.google.com/search?tbm=isch&q=' + encodeURIComponent(q), '_blank', 'noopener'); },
+    openImageSearch: function (q, all) { window.open('https://www.google.com/search?tbm=isch&tbs=' + (all ? 'isz:l' : 'isz:l,iar:t') + '&q=' + encodeURIComponent(all ? q : q + ' HD'), '_blank', 'noopener'); }, // v2.7: verticales HD por defecto
     keepScreen: function (on) {
       try {
         if (on && navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () {});

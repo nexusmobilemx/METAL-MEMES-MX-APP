@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>MMMX News</title>
-<link rel="stylesheet" href="style.css?v=202612242013">
-<link rel="stylesheet" href="web.css?v=202612242013">
+<link rel="stylesheet" href="style.css?v=202612290354">
+<link rel="stylesheet" href="web.css?v=202612290354">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -90,7 +90,7 @@
       <div id="sel-bar" class="sel-bar">
         <div class="sel-lbl">EDITANDO</div>
         <div id="sel-chips" class="chips-row"></div>
-        <div class="chips-row"><button class="chip sm" id="sel-crop">Recortar</button><button class="chip sm" id="sel-center">Centrar</button><button class="chip sm" id="sel-done">Listo</button></div>
+        <div class="chips-row"><button class="chip sm sel-enh hidden" id="sel-enh">Mejorar foto</button><button class="chip sm" id="sel-crop">Recortar</button><button class="chip sm" id="sel-center">Centrar</button><button class="chip sm" id="sel-done">Listo</button></div>
       </div>
       <p class="hint" id="hint">Arrastra el título, el logo o la foto. Con dos dedos cambias su tamaño o el zoom de la foto.</p>
       <div id="reel-media" class="reel-media hidden">
@@ -256,16 +256,27 @@
     <p class="note">Mueve las esquinas y los lados para quitar partes de la foto. "Original" regresa la foto completa.</p>
   </div>
 
+  <!-- v2.7 MEJORAR FOTO -->
+  <div id="enh" class="crop hidden">
+    <div class="crop-head">MEJORAR FOTO</div>
+    <div class="crop-stage enh-stage"><canvas id="enh-cv"></canvas><span class="enh-tag l">ANTES</span><span class="enh-tag r">DESPUÉS</span><div id="enh-busy" class="enh-busy hidden">Mejorando…</div></div>
+    <div class="enh-card"><div class="enh-row"><b>Ampliar x2 con IA</b><button id="enh-up" class="enh-sw on" aria-label="Ampliar x2 con IA"><i></i></button></div><div id="enh-size" class="enh-sub"></div></div>
+    <div class="enh-sl"><div class="enh-row"><b>Enfoque</b><span id="enh-sh-v">40%</span></div><input type="range" id="enh-sh" min="0" max="100" value="40"><div class="enh-sub">Define bordes y texto. Mucho enfoque deja halos.</div></div>
+    <div class="enh-sl"><div class="enh-row"><b>Quitar ruido</b><span id="enh-dn-v">30%</span></div><input type="range" id="enh-dn" min="0" max="100" value="30"><div class="enh-sub">Suaviza el grano y los cuadritos de la compresión.</div></div>
+    <p class="note">Desliza el divisor para comparar. Tarda unos segundos por foto.</p>
+    <div class="crop-acts"><button class="btn" id="enh-cancel">Cancelar</button><button class="btn" id="enh-orig">Original</button><button class="btn primary" id="enh-apply">Aplicar</button></div>
+  </div>
+
   <div id="toast" class="toast"></div>
   <div id="exp" class="exp hidden"><div class="exp-box"><b id="exp-pct">0%</b><span id="exp-txt">Creando el Reel</span><div class="exp-bar"><i id="exp-bar"></i></div><small id="exp-sub"></small><button id="exp-cancel" class="sheet-btn">Cancelar</button></div></div>
   <div id="fpick" class="sheet hidden"><div class="sheet-box"><div class="sheet-title">Tipografía del título</div><div id="fpick-list" class="fpick-list"></div><button id="fpick-cancel" class="sheet-btn">Cancelar</button></div></div>
   <div id="sheet" class="sheet hidden"><div class="sheet-box"><div id="sheet-title" class="sheet-title"></div><div id="sheet-acts" class="sheet-acts"></div><button id="sheet-cancel" class="sheet-btn">Cancelar</button></div></div>
 </div>
-<script src="logos.js?v=202612242013"></script>
-<script src="fonts-user.js?v=202612242013"></script>
-<script src="creditos.js?v=202612242013"></script>
-<script src="render.js?v=202612242013"></script>
-<script src="web.js?v=202612242013"></script>
-<script src="app.js?v=202612242013"></script>
+<script src="logos.js?v=202612290354"></script>
+<script src="fonts-user.js?v=202612290354"></script>
+<script src="creditos.js?v=202612290354"></script>
+<script src="render.js?v=202612290354"></script>
+<script src="web.js?v=202612290354"></script>
+<script src="app.js?v=202612290354"></script>
 </body>
 </html>
